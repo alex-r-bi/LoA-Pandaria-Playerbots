@@ -82,6 +82,7 @@
 #include "SpellAuras.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
+#include "StringConvert.h"
 #include "Transport.h"
 #include "TradeData.h"
 #include "UpdateData.h"
@@ -16188,6 +16189,9 @@ bool Player::CanAddQuest(Quest const* quest, bool msg)
     return true;
 }
 
+// Optional objectives (e.g. 8488) do not block completion or reopen a completed quest.
+static constexpr uint32 QUEST_OBJECTIVE_FLAG_OPTIONAL_LOCAL = 0x4;
+
 bool Player::CanCompleteQuest(uint32 questId)
 {
     if (questId)
@@ -16216,9 +16220,6 @@ bool Player::CanCompleteQuest(uint32 questId)
             if (qInfo->HasSpecialFlag(QUEST_SPECIAL_FLAGS_EXPLORATION_OR_EVENT) && !questStatus.Explored)
                 return false;
 
-            // #1016: an objective flagged optional (QuestObjective.db2 flag 0x4, e.g. 8488 '[Optional] Speak with Apprentice
-            // Mirveda') never blocks completion - TrinityCore QUEST_OBJECTIVE_FLAG_OPTIONAL; kept local so QuestDef.h is untouched
-            constexpr uint32 QUEST_OBJECTIVE_FLAG_OPTIONAL_LOCAL = 0x4;
             for (const auto& questObjective : qInfo->Objectives)
             {
                 if (questObjective.Flags & QUEST_OBJECTIVE_FLAG_OPTIONAL_LOCAL)
@@ -18164,46 +18165,30 @@ void Player::ReputationChangedQuestCheck(FactionEntry const* factionEntry)
     for (uint8 i = 0; i < MAX_QUEST_LOG_SIZE; ++i)
     {
         uint32 questId = GetQuestSlotQuestId(i);
-        if (questId)
+        if (!questId)
             continue;
 
-        Quest const* qInfo = sObjectMgr->GetQuestTemplate(questId);
-        if (!qInfo)
+        Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+        if (!quest)
             continue;
 
-        QuestStatusData& questStatus = m_QuestStatus[questId];
-
-        for (auto const& questObjective : qInfo->Objectives)
+        for (QuestObjective const& objective : quest->Objectives)
         {
-            // I'm not sure what this is needed
-            if (questObjective.Type == QUEST_OBJECTIVE_MIN_REPUTATION)
-            {
-                if (questStatus.Status == QUEST_STATUS_INCOMPLETE)
-                {
-                    if (GetReputationMgr().GetReputation(factionEntry) >= questObjective.Amount)
-                        if (CanCompleteQuest(questId))
-                            CompleteQuest(questId);
-                }
-                else if (questStatus.Status == QUEST_STATUS_COMPLETE)
-                {
-                    if (GetReputationMgr().GetReputation(factionEntry) < questObjective.Amount)
-                        IncompleteQuest(questId);
-                }
-            }
-            else if (questObjective.Type == QUEST_OBJECTIVE_MAX_REPUTATION)
-            {
-                if (questStatus.Status == QUEST_STATUS_INCOMPLETE)
-                {
-                    if (GetReputationMgr().GetReputation(factionEntry) <= questObjective.Amount)
-                        if (CanCompleteQuest(questId))
-                            CompleteQuest(questId);
-                }
-                else if (questStatus.Status == QUEST_STATUS_COMPLETE)
-                {
-                    if (GetReputationMgr().GetReputation(factionEntry) > questObjective.Amount)
-                        IncompleteQuest(questId);
-                }
-            }
+            if (objective.Type != QUEST_OBJECTIVE_MIN_REPUTATION && objective.Type != QUEST_OBJECTIVE_MAX_REPUTATION)
+                continue;
+
+            if ((factionEntry && objective.ObjectID != factionEntry->ID) || (objective.Flags & QUEST_OBJECTIVE_FLAG_OPTIONAL_LOCAL))
+                continue;
+
+            QuestStatus status = GetQuestStatus(questId);
+            if (status == QUEST_STATUS_INCOMPLETE && CanCompleteQuest(questId))
+                CompleteQuest(questId);
+            else if (status == QUEST_STATUS_COMPLETE && !IsQuestObjectiveComplete(quest, objective))
+                IncompleteQuest(questId);
+            else
+                continue;
+
+            break;
         }
     }
 }
@@ -20076,8 +20061,16 @@ Item* Player::_LoadItem(CharacterDatabaseTransaction trans, uint32 zoneId, uint3
                     std::string strGUID = (*result)[0].GetString();
                     Tokenizer GUIDlist(strGUID, ' ');
                     AllowedLooterSet looters;
-                    for (Tokenizer::const_iterator itr = GUIDlist.begin(); itr != GUIDlist.end(); ++itr)
-                        looters.insert(ObjectGuid::Create<HighGuid::Player>(atol(*itr)));
+                    // StoreNewItem writes full GUIDs. Older rows may contain just the player counter.
+                    for (char const* token : GUIDlist)
+                    {
+                        if (auto raw = Trinity::StringTo<uint64>(token))
+                        {
+                            ObjectGuid guid(*raw);
+                            if (guid.GetCounter() && (guid.IsPlayer() || *raw == guid.GetCounter()))
+                                looters.insert(ObjectGuid::Create<HighGuid::Player>(guid.GetCounter()));
+                        }
+                    }
 
                     if (looters.size() > 1 && item->GetTemplate()->GetMaxStackSize() == 1 && item->IsSoulBound())
                     {
@@ -23671,8 +23664,15 @@ bool Player::ActivateTaxiPathTo(std::vector<uint32> const& nodes, Creature* npc 
         float dz = node->z - endNode->z;
         float dist = dx * dx + dy * dy + dz * dz;
 
-        if (node->map_id != GetMapId() || (dist > 1.5f &&  // don't check nodes with equal start and end points (like 433 and 434 or equal Ids, whats wrong with dbc?)
-            !IsInDist(node->x, node->y, node->z, 2 * INTERACTION_DISTANCE)))
+        // Vashj'ir seahorses board at the flight master, up to 63 yards from the first path node.
+        // Require the very same source that SendTaxiMenu offered for this NPC and faction.
+        constexpr uint32 SwiftSeahorse = 40848;
+        bool atStart = IsInDist(node->x, node->y, node->z, 2 * INTERACTION_DISTANCE);
+        if (npc && node->MountCreatureID[GetTeam() == ALLIANCE ? 1 : 0] == SwiftSeahorse)
+            atStart = npc->IsWithinDistInMap(this, INTERACTION_DISTANCE) &&
+                sourcenode == sObjectMgr->GetNearestTaxiNode(npc->GetPositionX(), npc->GetPositionY(), npc->GetPositionZ(), npc->GetMapId(), GetTeam());
+
+        if (node->map_id != GetMapId() || (dist > 1.5f && !atStart))
         {
             GetSession()->SendActivateTaxiReply(ERR_TAXI_TOO_FAR_AWAY);
             return false;
