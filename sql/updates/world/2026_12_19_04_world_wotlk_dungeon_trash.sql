@@ -46,11 +46,13 @@ INSERT INTO `areatrigger_scripts` (`entry`,`ScriptName`) VALUES
 (5580,'at_pos_tyrannus_ambush');
 -- 3 Ymirjar Deathbringers, 6 Ymirjar Flamebearers, 6 Ymirjar Wrathbringers and 2 Wrathbone Coldwraiths
 DELETE FROM `creature` WHERE `map`=658 AND `guid` BETWEEN 571912 AND 571928 AND `id` IN (36840,36842,36892,36893);
-DELETE FROM `creature_text` WHERE (`CreatureID`=36794 AND `GroupID` IN (4,5)) OR (`CreatureID`=36795 AND `GroupID`=1);
+DELETE FROM `creature_text` WHERE `CreatureID`=36794 AND `GroupID` IN (4,5);
 INSERT INTO `creature_text` (`CreatureID`,`GroupID`,`ID`,`Text`,`Type`,`Language`,`Probability`,`Emote`,`Duration`,`Sound`,`SoundType`,`BroadcastTextId`,`TextRange`,`comment`) VALUES
 (36794,4,0,'Your pursuit shall be in vain, intruders, for the Lich King has placed an army of undead at my command! Behold!',14,0,100,0,0,16755,0,36708,0,'Scourgelord Tyrannus - Ambush 1'),
-(36794,5,0,'Persistent whelps! You will not reach the entrance of my lord\'s lair! Soldiers, destroy them!',14,0,100,0,0,16756,0,36709,0,'Scourgelord Tyrannus - Ambush 2'),
-(36795,1,0,'Rimefang! Trap them within the tunnel! Bury them alive!',14,0,100,0,0,16757,0,36714,0,'Scourgelord Tyrannus (voice) - Tunnel');
+(36794,5,0,'Persistent whelps! You will not reach the entrance of my lord\'s lair! Soldiers, destroy them!',14,0,100,0,0,16756,0,36709,0,'Scourgelord Tyrannus - Ambush 2');
+-- The tunnel warning: Tyrannus says it himself (group 3), not AzerothCore's voice NPC 36795, which is Ruckus here.
+-- He is at his third wait point by then, so make it zone-wide.
+UPDATE `creature_text` SET `TextRange`=2 WHERE `CreatureID`=36794 AND `GroupID`=3;
 
 -- Utgarde Pinnacle: Scourge Hulks had no AI
 UPDATE `creature_template` SET `AIName`='SmartAI' WHERE `entry`=26555 AND `ScriptName`='';
