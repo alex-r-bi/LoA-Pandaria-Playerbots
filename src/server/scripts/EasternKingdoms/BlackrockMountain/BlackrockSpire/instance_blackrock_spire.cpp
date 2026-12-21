@@ -24,6 +24,7 @@
 #include "GridNotifiersImpl.h"
 #include "InstanceScript.h"
 #include "ScriptedCreature.h"
+#include "Player.h"
 #include "blackrock_spire.h"
 
 //uint32 const DragonspireRunes[7] = { GO_HALL_RUNE_1, GO_HALL_RUNE_2, GO_HALL_RUNE_3, GO_HALL_RUNE_4, GO_HALL_RUNE_5, GO_HALL_RUNE_6, GO_HALL_RUNE_7 };
@@ -39,8 +40,53 @@ enum EventIds
     EVENT_UROK_DOOMHOWL_SPAWNS_3           = 5,
     EVENT_UROK_DOOMHOWL_SPAWNS_4           = 6,
     EVENT_UROK_DOOMHOWL_SPAWNS_5           = 7,
-    EVENT_UROK_DOOMHOWL_SPAWN_IN           = 8
+    EVENT_UROK_DOOMHOWL_SPAWN_IN           = 8,
+    EVENT_UROK_DOOMHOWL_WAVE               = 9,
+    EVENT_UROK_DOOMHOWL_FAIL_CHECK         = 10
 };
+
+// Urok Doomhowl (quest 4867 "Urok Doomhowl"). Omokk's Head used on Urok's Tribute Pile casts Spawn Challenge to Urok
+// (16447), which sends event 4845 here. Port of AC's GO SmartAI on 175621/175584 and its action list 17558400: the
+// Challenge to Urok pike and six Ogre Coup Summoning Circles go up, six waves of Urok Enforcers/Ogre Magi come out of
+// the circles over 80 seconds, then Urok himself. Same positions and timings as AC.
+enum UrokEvent
+{
+    GO_UROK_PILE                = 175621,
+    GO_UROK_CHALLENGE           = 175584,
+    GO_UROK_CIRCLE              = 175571,
+    NPC_UROK_ENFORCER           = 10601,
+    NPC_UROK_MAGUS              = 10602,
+    SPELL_SIMPLE_TELEPORT       = 12980,
+    SPELL_UROK_SPAWN            = 16473,
+    SAY_UROK_SUMMON             = 0
+};
+
+Position const UrokCirclePos[6] =
+{
+    { -14.36f, -389.37f, 48.78f, 0.0f },
+    { -27.43f, -372.86f, 49.36f, 0.0f },
+    { -19.78f, -372.75f, 49.25f, 0.0f },
+    { -31.67f, -385.91f, 48.65f, 0.0f },
+    { -37.13f, -369.65f, 50.63f, 0.0f },
+    { -46.26f, -376.98f, 50.51f, 0.0f }
+};
+
+Position const UrokDoomhowlPos = { -28.57f, -395.78f, 48.78f, 1.41f };
+
+struct UrokWaveSpawn { uint32 delayMs; uint32 entry; uint8 circle; };
+
+// delayMs is the wait after the previous wave (AC action list event_param1); 0 = same wave as the previous line.
+UrokWaveSpawn const UrokWaves[] =
+{
+    {  2000, NPC_UROK_ENFORCER, 2 }, {     0, NPC_UROK_ENFORCER, 3 }, { 0, NPC_UROK_MAGUS, 4 },
+    { 15000, NPC_UROK_ENFORCER, 0 }, {     0, NPC_UROK_MAGUS,    1 },
+    { 10000, NPC_UROK_MAGUS,    3 },
+    { 15000, NPC_UROK_ENFORCER, 5 }, {     0, NPC_UROK_MAGUS,    4 },
+    { 10000, NPC_UROK_ENFORCER, 1 },
+    { 15000, NPC_UROK_MAGUS,    5 }, {     0, NPC_UROK_ENFORCER, 0 }
+};
+
+uint32 const UrokDoomhowlDelayMs = 15000; // after the last wave
 
 class instance_blackrock_spire : public InstanceMapScript
 {
@@ -241,6 +287,12 @@ public:
                     if (GetBossState(DATA_GYTH) == DONE)
                         HandleGameObject(ObjectGuid::Empty, true, go);
                     break;
+                case GO_UROK_PILE:
+                    go_urokPile = go->GetGUID();
+                    // Urok already killed in this instance: no second challenge.
+                    if (GetBossState(DATA_UROK_DOOMHOWL) == DONE)
+                        go->SetLootState(GO_JUST_DEACTIVATED);
+                    break;
                 default:
                     break;
             }
@@ -288,10 +340,10 @@ public:
                     }
                     break;
                 case EVENT_UROK_DOOMHOWL:
-                    if (GetBossState(NPC_UROK_DOOMHOWL) == NOT_STARTED)
-                    {
-
-                    }
+                    // Was an empty block checking GetBossState(NPC_UROK_DOOMHOWL) (the creature entry, not the
+                    // encounter id), so Urok never came and quest 4867 couldn't be completed.
+                    if (GetBossState(DATA_UROK_DOOMHOWL) == NOT_STARTED && UrokWaveIndex < 0)
+                        StartUrokEvent();
                     break;
                 default:
                     break;
@@ -437,6 +489,12 @@ public:
                         if ((GetBossState(DATA_DRAGONSPIRE_ROOM) != DONE))
                             Events.ScheduleEvent(EVENT_DARGONSPIRE_ROOM_CHECK, 3000);
                         break;
+                    case EVENT_UROK_DOOMHOWL_WAVE:
+                        UrokNextWave();
+                        break;
+                    case EVENT_UROK_DOOMHOWL_FAIL_CHECK:
+                        UrokFailCheck();
+                        break;
                     default:
                          break;
                 }
@@ -537,6 +595,137 @@ public:
             }
         }
 
+        void StartUrokEvent()
+        {
+            GameObject* pile = instance->GetGameObject(go_urokPile);
+            if (!pile)
+                return;
+
+            UrokWaveIndex = 0;
+            SetBossState(DATA_UROK_DOOMHOWL, IN_PROGRESS);
+
+            if (GameObject* challenge = pile->SummonGameObject(GO_UROK_CHALLENGE, pile->GetPositionX(), pile->GetPositionY(), pile->GetPositionZ(), pile->GetOrientation(), { }, 600))
+                go_urokChallenge = challenge->GetGUID();
+
+            for (Position const& pos : UrokCirclePos)
+                if (GameObject* circle = pile->SummonGameObject(GO_UROK_CIRCLE, pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), 0.0f, { }, 600))
+                    go_urokCircles.push_back(circle->GetGUID());
+
+            pile->SetLootState(GO_JUST_DEACTIVATED);
+
+            Events.ScheduleEvent(EVENT_UROK_DOOMHOWL_WAVE, UrokWaves[0].delayMs + 500);
+            Events.ScheduleEvent(EVENT_UROK_DOOMHOWL_FAIL_CHECK, 5000);
+        }
+
+        WorldObject* UrokSummoner()
+        {
+            if (GameObject* challenge = instance->GetGameObject(go_urokChallenge))
+                return challenge;
+            return instance->GetGameObject(go_urokPile);
+        }
+
+        void UrokNextWave()
+        {
+            WorldObject* summoner = UrokSummoner();
+            if (!summoner || UrokWaveIndex < 0)
+                return;
+
+            uint8 const waveCount = sizeof(UrokWaves) / sizeof(UrokWaves[0]);
+            if (UrokWaveIndex >= waveCount)
+            {
+                // The last wave is out: Urok comes, the challenge and the circles go (AC boss_urok_doomhowl::InitializeAI).
+                if (Creature* urok = summoner->SummonCreature(NPC_UROK_DOOMHOWL, UrokDoomhowlPos, TEMPSUMMON_DEAD_DESPAWN))
+                {
+                    UrokSummons.push_back(urok->GetGUID());
+                    urok->CastSpell(urok, SPELL_UROK_SPAWN, true);
+                    if (urok->IsAIEnabled)
+                    {
+                        urok->AI()->Talk(SAY_UROK_SUMMON);
+                        urok->AI()->DoZoneInCombat(urok, 100.0f);
+                    }
+                }
+                RemoveUrokObjects();
+                UrokWaveIndex = waveCount + 1; // waves done; the fail check keeps running until Urok dies
+                return;
+            }
+
+            // Everything in this wave: the first line plus the lines after it with no delay.
+            do
+            {
+                UrokWaveSpawn const& spawn = UrokWaves[UrokWaveIndex];
+                Position const& circle = UrokCirclePos[spawn.circle];
+                if (Creature* ogre = summoner->SummonCreature(spawn.entry, circle, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, 120000ms))
+                {
+                    UrokSummons.push_back(ogre->GetGUID());
+                    ogre->CastSpell(ogre, SPELL_SIMPLE_TELEPORT, true);
+                    // AC: they walk up to the Challenge to Urok and wait there for the challengers.
+                    float x, y, z;
+                    summoner->GetNearPoint(ogre, x, y, z, 3.0f, summoner->GetAngle(ogre));
+                    ogre->GetMotionMaster()->MovePoint(1, x, y, z);
+                }
+                ++UrokWaveIndex;
+            } while (UrokWaveIndex < waveCount && UrokWaves[UrokWaveIndex].delayMs == 0);
+
+            Events.ScheduleEvent(EVENT_UROK_DOOMHOWL_WAVE, UrokWaveIndex < waveCount ? UrokWaves[UrokWaveIndex].delayMs : UrokDoomhowlDelayMs);
+        }
+
+        void UrokFailCheck()
+        {
+            if (UrokWaveIndex < 0)
+                return;
+
+            if (GetBossState(DATA_UROK_DOOMHOWL) == DONE)
+            {
+                UrokWaveIndex = -1;
+                UrokSummons.clear();
+                RemoveUrokObjects();
+                return;
+            }
+
+            // AC fails the event when the challengers walk away or die. Here: nobody alive within 100 yd of the pile.
+            bool challengerNear = false;
+            if (GameObject* pile = instance->GetGameObject(go_urokPile))
+            {
+                Map::PlayerList const& players = instance->GetPlayers();
+                for (Map::PlayerList::const_iterator itr = players.begin(); itr != players.end(); ++itr)
+                    if (Player* player = itr->GetSource())
+                        if (player->IsAlive() && !player->IsGameMaster() && player->IsWithinDist(pile, 100.0f))
+                            challengerNear = true;
+            }
+
+            if (challengerNear)
+            {
+                Events.ScheduleEvent(EVENT_UROK_DOOMHOWL_FAIL_CHECK, 5000);
+                return;
+            }
+
+            // Reset so the group can try again: despawn the ogres (and Urok), put the pile back.
+            Events.CancelEvent(EVENT_UROK_DOOMHOWL_WAVE);
+            for (ObjectGuid const& guid : UrokSummons)
+                if (Creature* summon = instance->GetCreature(guid))
+                    summon->DespawnOrUnsummon();
+            UrokSummons.clear();
+            RemoveUrokObjects();
+            if (GameObject* pile = instance->GetGameObject(go_urokPile))
+            {
+                pile->SetLootState(GO_READY);
+                pile->Respawn();
+            }
+            UrokWaveIndex = -1;
+            SetBossState(DATA_UROK_DOOMHOWL, NOT_STARTED);
+        }
+
+        void RemoveUrokObjects()
+        {
+            if (GameObject* challenge = instance->GetGameObject(go_urokChallenge))
+                challenge->Delete();
+            go_urokChallenge = ObjectGuid::Empty;
+            for (ObjectGuid const& guid : go_urokCircles)
+                if (GameObject* circle = instance->GetGameObject(guid))
+                    circle->Delete();
+            go_urokCircles.clear();
+        }
+
         std::string GetSaveData() override
         {
             OUT_SAVE_INST_DATA;
@@ -609,6 +798,11 @@ public:
             ObjectGuid runecreaturelist[7][5];
             ObjectGuid go_portcullis_active;
             ObjectGuid go_portcullis_tobossrooms;
+            ObjectGuid go_urokPile;
+            ObjectGuid go_urokChallenge;
+            GuidVector go_urokCircles;
+            GuidVector UrokSummons;
+            int32 UrokWaveIndex = -1; // -1: event not running
     };
 
     InstanceScript* GetInstanceScript(InstanceMap* map) const override
