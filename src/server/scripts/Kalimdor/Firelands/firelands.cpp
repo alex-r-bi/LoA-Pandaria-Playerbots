@@ -1040,10 +1040,13 @@ class MoltenEggCheck
         Creature* _eggPile;
 };
 
+// The Alysrazor event trash spans under 100 yd; other Harbingers of Flame in Firelands are about 1000 yd away.
+static constexpr float ALYSRAZOR_TRASH_RANGE = 150.0f;
+
 class TrashRespawnWorker
 {
     public:
-        void operator()(Creature* creature) const
+        void operator()(Creature* creature)
         {
             switch (creature->GetEntry())
             {
@@ -1053,20 +1056,105 @@ class TrashRespawnWorker
                 case NPC_HARBINGER_OF_FLAME:
                 case NPC_MOLTEN_EGG_TRASH:
                     if (!creature->IsAlive())
+                    {
                         creature->Respawn(true);
+                        ++Respawned;
+                    }
                     break;
                 case NPC_SMOULDERING_HATCHLING:
                     creature->DespawnOrUnsummon();
+                    ++Despawned;
                     break;
             }
         }
+
+        uint32 Respawned = 0;
+        uint32 Despawned = 0;
+};
+
+// Is any Harbinger, Monstrosity or Egg Pile of the event still fighting?
+class TrashFightingCheck
+{
+    public:
+        void operator()(Creature* creature)
+        {
+            switch (creature->GetEntry())
+            {
+                case NPC_BLAZING_MONSTROSITY_LEFT:
+                case NPC_BLAZING_MONSTROSITY_RIGHT:
+                case NPC_EGG_PILE:
+                case NPC_HARBINGER_OF_FLAME:
+                    if (creature->IsAlive() && creature->IsInCombat())
+                        Fighting = creature;
+                    break;
+            }
+        }
+
+        Creature* Fighting = nullptr;
 };
 
 static void AlysrazorTrashEvaded(Creature* creature)
 {
+    // Hatchlings are summons: despawn the ones around.
     TrashRespawnWorker check;
     Trinity::CreatureWorker<TrashRespawnWorker> worker(creature, check);
     creature->VisitNearbyGridObject(SIZE_OF_GRIDS, worker);
+
+    // The dead event trash is respawned from the map's spawn list: in game the grid search above never returned the
+    // killed Blazing Monstrosity, so it stayed dead after the wipe. Harbingers of Flame are also spawned elsewhere in
+    // Firelands: only the trash whose home is at this event (the arena is under 100 yd across) is respawned.
+    uint32 found = 0, respawned = 0;
+    for (auto const& itr : creature->GetMap()->GetCreatureBySpawnIdStore())
+    {
+        Creature* trash = itr.second;
+        switch (trash->GetEntry())
+        {
+            case NPC_BLAZING_MONSTROSITY_LEFT:
+            case NPC_BLAZING_MONSTROSITY_RIGHT:
+            case NPC_EGG_PILE:
+            case NPC_HARBINGER_OF_FLAME:
+            case NPC_MOLTEN_EGG_TRASH:
+                if (creature->GetHomePosition().GetExactDist2d(&trash->GetHomePosition()) > ALYSRAZOR_TRASH_RANGE)
+                    break;
+                ++found;
+                if (!trash->IsAlive())
+                {
+                    trash->Respawn(true);
+                    ++respawned;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    TC_LOG_DEBUG("scripts.firelands", "Alysrazor trash: %u (%u) reset the event: %u of %u respawned (grid: %u), %u hatchlings despawned",
+        creature->GetEntry(), creature->GetGUID().GetCounter(), respawned, found, check.Respawned, check.Despawned);
+}
+
+// TCPP resets the event from JustReachedHome only, which never fired here after a wipe: the hatchlings stayed and dead
+// trash stayed dead. Each Harbinger, Monstrosity and Egg Pile remembers that it fought; when it evades, and on its
+// first update out of combat, it resets the event, but only once none of the others is still fighting (one Harbinger
+// can drop out mid-fight, and the last one out cleans up).
+static void CheckAlysrazorTrashReset(Creature* creature, bool& inTrashFight, char const* from)
+{
+    if (!inTrashFight || creature->IsInCombat())
+        return;
+
+    TrashFightingCheck fighting;
+    Trinity::CreatureWorker<TrashFightingCheck> worker(creature, fighting);
+    creature->VisitNearbyGridObject(SIZE_OF_GRIDS, worker);
+
+    inTrashFight = false;
+    if (fighting.Fighting)
+    {
+        TC_LOG_DEBUG("scripts.firelands", "Alysrazor trash: %u (%u) out of combat (%s), %u (%u) still fighting",
+            creature->GetEntry(), creature->GetGUID().GetCounter(), from, fighting.Fighting->GetEntry(), fighting.Fighting->GetGUID().GetCounter());
+        return;
+    }
+
+    TC_LOG_DEBUG("scripts.firelands", "Alysrazor trash: %u (%u) out of combat (%s)", creature->GetEntry(), creature->GetGUID().GetCounter(), from);
+    AlysrazorTrashEvaded(creature);
 }
 
 class npc_harbinger_of_flame : public CreatureScript
@@ -1087,11 +1175,24 @@ class npc_harbinger_of_flame : public CreatureScript
                 _events.Reset();
                 _events.ScheduleEvent(EVENT_FIEROBLAST, 1);
                 _events.ScheduleEvent(EVENT_FIEROCLAST_BARRAGE, 6000);
+                _inTrashFight = true;
+                TC_LOG_DEBUG("scripts.firelands", "Alysrazor trash: %u (%u) engaged", me->GetEntry(), me->GetGUID().GetCounter());
+            }
+
+            void JustDied(Unit* /*killer*/) override
+            {
+                _inTrashFight = false;
+            }
+
+            void EnterEvadeMode(EvadeReason why = EVADE_REASON_OTHER) override
+            {
+                ScriptedAI::EnterEvadeMode(why);
+                CheckAlysrazorTrashReset(me, _inTrashFight, "evade");
             }
 
             void JustReachedHome() override
             {
-                AlysrazorTrashEvaded(me);
+                CheckAlysrazorTrashReset(me, _inTrashFight, "home");
             }
 
             void MoveInLineOfSight(Unit* who) override
@@ -1107,6 +1208,8 @@ class npc_harbinger_of_flame : public CreatureScript
 
             void UpdateAI(uint32 diff) override
             {
+                CheckAlysrazorTrashReset(me, _inTrashFight, "update");
+
                 if (!me->IsInCombat())
                     if (!me->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
                         if (Creature* fireBird = me->FindNearestCreature((me->GetHomePosition().GetPositionY() > -275.0f ? NPC_BLAZING_MONSTROSITY_LEFT : NPC_BLAZING_MONSTROSITY_RIGHT), 100.0f))
@@ -1141,6 +1244,7 @@ class npc_harbinger_of_flame : public CreatureScript
 
         private:
             EventMap _events;
+            bool _inTrashFight = false;
         };
 
         CreatureAI* GetAI(Creature* creature) const override
@@ -1158,22 +1262,32 @@ class npc_blazing_monstrosity : public CreatureScript
         {
             npc_blazing_monstrosityAI(Creature* creature) : PassiveAI(creature), _summons(creature) { }
 
+            // A respawn (Creature::Respawn -> InitializeReactState) makes it aggressive again and PassiveAI only goes
+            // passive in its constructor. Not passive, the Harbinger's DoZoneInCombat on it bails out ("empty threat
+            // list") and the bird never wakes, so restore it on every reset.
+            void Reset() override
+            {
+                me->SetReactState(REACT_PASSIVE);
+            }
+
             void EnterEvadeMode(EvadeReason why = EVADE_REASON_OTHER) override
             {
                 _summons.DespawnAll();
                 _events.Reset();
                 PassiveAI::EnterEvadeMode();
+                CheckAlysrazorTrashReset(me, _inTrashFight, "evade");
             }
 
             void JustDied(Unit* /*killer*/) override
             {
+                _inTrashFight = false;
                 _summons.DespawnAll();
                 _events.Reset();
             }
 
             void JustReachedHome() override
             {
-                AlysrazorTrashEvaded(me);
+                CheckAlysrazorTrashReset(me, _inTrashFight, "home");
             }
 
             void JustEngagedWith(Unit* /*who*/) override
@@ -1184,6 +1298,8 @@ class npc_blazing_monstrosity : public CreatureScript
                 _events.Reset();
                 _events.ScheduleEvent(EVENT_START_SPITTING, 6000);
                 _events.ScheduleEvent(EVENT_CONTINUE_SPITTING, 9000);
+                _inTrashFight = true;
+                TC_LOG_DEBUG("scripts.firelands", "Alysrazor trash: %u (%u) engaged", me->GetEntry(), me->GetGUID().GetCounter());
             }
 
             void PassengerBoarded(Unit* who, int8 /*seat*/, bool apply) override
@@ -1216,6 +1332,8 @@ class npc_blazing_monstrosity : public CreatureScript
 
             void UpdateAI(uint32 diff) override
             {
+                CheckAlysrazorTrashReset(me, _inTrashFight, "update");
+
                 if (!UpdateVictim())
                     return;
 
@@ -1241,6 +1359,7 @@ class npc_blazing_monstrosity : public CreatureScript
         private:
             SummonList _summons;
             EventMap _events;
+            bool _inTrashFight = false;
         };
 
         CreatureAI* GetAI(Creature* creature) const override
@@ -1298,6 +1417,12 @@ class npc_egg_pile : public CreatureScript
 
             void AttackStart(Unit* /*target*/) override { }
 
+            void EnterEvadeMode(EvadeReason why = EVADE_REASON_OTHER) override
+            {
+                ScriptedAI::EnterEvadeMode(why);
+                CheckAlysrazorTrashReset(me, _inTrashFight, "evade");
+            }
+
             void Reset() override
             {
                 me->SetReactState(REACT_PASSIVE);
@@ -1307,6 +1432,7 @@ class npc_egg_pile : public CreatureScript
 
             void JustDied(Unit* /*killer*/) override
             {
+                _inTrashFight = false;
                 _events.Reset();
                 std::list<Creature*> eggs;
                 GetCreatureListWithEntryInGrid(eggs, me, NPC_MOLTEN_EGG_TRASH, 20.0f);
@@ -1318,7 +1444,7 @@ class npc_egg_pile : public CreatureScript
 
             void JustReachedHome() override
             {
-                AlysrazorTrashEvaded(me);
+                CheckAlysrazorTrashReset(me, _inTrashFight, "home");
             }
 
             void DoAction(int32 action) override
@@ -1334,10 +1460,14 @@ class npc_egg_pile : public CreatureScript
                 DoZoneInCombat();
                 _events.Reset();
                 _events.ScheduleEvent(EVENT_SUMMON_SMOULDERING_HATCHLING, 1);
+                _inTrashFight = true;
+                TC_LOG_DEBUG("scripts.firelands", "Alysrazor trash: %u (%u) engaged", me->GetEntry(), me->GetGUID().GetCounter());
             }
 
             void UpdateAI(uint32 diff) override
             {
+                CheckAlysrazorTrashReset(me, _inTrashFight, "update");
+
                 if (!UpdateVictim())
                     return;
 
@@ -1380,6 +1510,7 @@ class npc_egg_pile : public CreatureScript
         private:
             EventMap _events;
             uint32 _callHatchlingSpell;
+            bool _inTrashFight = false;
         };
 
         CreatureAI* GetAI(Creature* creature) const override

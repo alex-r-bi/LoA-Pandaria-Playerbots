@@ -9159,6 +9159,7 @@ void Player::CastItemUseSpell(Item* item, SpellCastTargets const& targets, uint8
         Spell* spell = new Spell(this, spellInfo, TRIGGERED_NONE);
         spell->m_CastItem = item;
         spell->m_cast_count = cast_count;                   //set count of casts
+        spell->m_glyphIndex = glyphIndex;                   // glyph index
         spell->SetSpellValue(SPELLVALUE_BASE_POINT0, learning_spell_id);
         spell->prepare(&targets);
         return;
@@ -16816,8 +16817,9 @@ void Player::RewardQuest(Quest const* quest, uint32 reward, Object* questGiver, 
     if (log_slot < MAX_QUEST_LOG_SIZE)
         SetQuestSlot(log_slot, 0);
 
-    // Not give XP in case already completed once repeatable quest
-    uint32 XP = IsQuestRewarded(quest_id) ? 0 : uint32(quest->XPValue(this) * sWorld->getRate(RATE_XP_QUEST, this));
+    // Dungeon Finder and period-reset quests grant XP on each eligible completion.
+    bool const rewarded = IsQuestRewarded(quest_id) && !quest->IsDFQuest() && !(quest->IsDaily() || quest->IsWeekly() || quest->IsMonthly());
+    uint32 XP = rewarded ? 0 : uint32(quest->XPValue(this) * sWorld->getRate(RATE_XP_QUEST, this));
 
     // handle SPELL_AURA_MOD_XP_QUEST_PCT auras
     Unit::AuraEffectList const& ModXPPctAuras = GetAuraEffectsByType(SPELL_AURA_MOD_XP_QUEST_PCT);
@@ -19341,6 +19343,11 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
     InitTalentForLevel();
     LearnDefaultSkills();
     LearnSpecializationSpells();
+
+    // Older builds read Staves (skill 136) as row 136 (Polearms).
+    // Drop only the invalid proficiency before normal inventory validation.
+    if (HasSkill(SKILL_POLEARMS) && !sDBCManager.GetSkillRaceClassInfo(SKILL_POLEARMS, GetRace(), GetClass()))
+        SetSkill(SKILL_POLEARMS, 0, 0, 0);
 
     // must be before inventory (some items required reputation check)
     m_reputationMgr->LoadFromDB(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_REPUTATION));
@@ -26559,7 +26566,10 @@ bool Player::HasQuestForGO(int32 goId) const
 
 void Player::UpdateForQuestWorldObjects()
 {
-    if (m_clientGUIDs.empty())
+    // Leaving an LFG group can teleport us before the group refreshes quest
+    // objects. The old visibility cache survives until AddPlayerToMap, but
+    // the client has already received SMSG_NEW_WORLD and retired those objects.
+    if (!IsInWorld() || m_clientGUIDs.empty())
         return;
 
     UpdateData udata(GetMapId());

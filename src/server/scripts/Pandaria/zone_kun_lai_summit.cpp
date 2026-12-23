@@ -20,6 +20,7 @@
 #include "ScriptedGossip.h"
 #include "ScriptedEscortAI.h"
 #include "Vehicle.h"
+#include "GameObjectAI.h"
 #include "CombatAI.h"
 #include "Random.h"
 
@@ -970,11 +971,11 @@ class npc_waterspeaker_gorai : public CreatureScript
         {
             player->PlayerTalkClass->ClearMenus();
 
-            if (action == GOSSIP_ACTION_INFO_DEF + 1)
+            if (action == GOSSIP_ACTION_INFO_DEF + 1 && creature->HasFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_GOSSIP) &&
+                player->GetQuestStatus(QUEST_THE_RITUAL) == QUEST_STATUS_INCOMPLETE)
             {
                 player->KilledMonsterCredit(creature->GetEntry());
-                creature->AI()->SetGUID(player->GetGUID(), ObjectGuid::Empty);
-                creature->RemoveFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_GOSSIP);
+                creature->AI()->SetGUID(player->GetGUID());
                 player->CLOSE_GOSSIP_MENU();
             }
             else if (action == GOSSIP_ACTION_TRADE)
@@ -990,16 +991,25 @@ class npc_waterspeaker_gorai : public CreatureScript
             uint32 phase;
             uint32 phaseTimer;
             ObjectGuid playerGUID;
+            ObjectGuid hatredGUID;
 
             void Reset() override
             {
                 phase = 0;
                 phaseTimer = 0;
-                playerGUID = ObjectGuid::Empty;
+                playerGUID.Clear();
+                me->SetFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_GOSSIP);
+                if (Creature* hatred = ObjectAccessor::GetCreature(*me, hatredGUID))
+                    hatred->DespawnOrUnsummon();
+                hatredGUID.Clear();
             }
 
-            void SummonedCreatureDies(Creature* creature, Unit*  killer) override
+            void SummonedCreatureDies(Creature* creature, Unit* /*killer*/) override
             {
+                if (creature->GetGUID() != hatredGUID)
+                    return;
+
+                hatredGUID.Clear();
                 if (auto swordmistress = GetClosestCreatureWithEntry(me, NPC_SWORDMISTRESS_MEI, 30.f))
                 {
                     swordmistress->AI()->Talk(0);
@@ -1016,7 +1026,7 @@ class npc_waterspeaker_gorai : public CreatureScript
                 phase = 1;
                 phaseTimer = 10000;
                 Talk(SAY_WATERSPEAKER_GORAI_1);
-                me->SetFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_GOSSIP);
+                me->RemoveFlag(UNIT_FIELD_NPC_FLAGS, UNIT_NPC_FLAG_QUESTGIVER | UNIT_NPC_FLAG_GOSSIP);
             }
 
             void UpdateAI(uint32 diff) override
@@ -1026,8 +1036,12 @@ class npc_waterspeaker_gorai : public CreatureScript
 
                 if (phaseTimer <= diff)
                 {
-                    if (!me->SelectNearestPlayer(40.f))
+                    Player* player = ObjectAccessor::GetPlayer(*me, playerGUID);
+                    if (!player || !player->IsWithinDistInMap(me, 40.0f) || !player->IsActiveQuest(QUEST_THE_RITUAL))
+                    {
                         Reset();
+                        return;
+                    }
 
                     if (phase == 1)
                     {
@@ -1045,8 +1059,7 @@ class npc_waterspeaker_gorai : public CreatureScript
                         Talk(SAY_WATERSPEAKER_GORAI_4);
                         phaseTimer = 4000;
 
-                        if (auto player = me->GetPlayer(*me, playerGUID))
-                            player->KilledMonsterCredit(JINYU_CORPSES_CLEANSED_KILL_CREDIT);
+                        player->KilledMonsterCredit(JINYU_CORPSES_CLEANSED_KILL_CREDIT);
                     }
                     else if (phase == 4)
                     {
@@ -1060,21 +1073,35 @@ class npc_waterspeaker_gorai : public CreatureScript
                     {
                         Talk(SAY_WATERSPEAKER_GORAI_6);
 
-                        if (auto spawn = me->SummonCreature(NPC_EXPLOSIVE_HATRED, 1921.28f, 167.02f, 477.382f, 4.82f, TEMPSUMMON_DEAD_DESPAWN, Milliseconds(60 * IN_MILLISECONDS)))
-                            if (auto player = me->GetPlayer(*me, playerGUID))
-                                spawn->AI()->AttackStart(player);
+                        Creature* spawn = me->SummonCreature(NPC_EXPLOSIVE_HATRED, 1921.28f, 167.02f, 477.382f, 4.82f, TEMPSUMMON_TIMED_DESPAWN_OUT_OF_COMBAT, Milliseconds(60 * IN_MILLISECONDS));
+                        if (!spawn)
+                        {
+                            Reset();
+                            return;
+                        }
+                        hatredGUID = spawn->GetGUID();
+                        phaseTimer = IN_MILLISECONDS;
+                        spawn->AI()->AttackStart(player);
                     }
-                    else if (phase == 6) // We return here - phase is finished when summon is killed
+                    else if (phase == 6)
+                    {
+                        // Death advances the ritual. A despawn without a kill must allow a retry.
+                        if (!ObjectAccessor::GetCreature(*me, hatredGUID))
+                            Reset();
+                        else
+                            phaseTimer = IN_MILLISECONDS;
                         return;
+                    }
                     else if (phase == 7)
                     {
-                        Talk(SAY_WATERSPEAKER_GORAI_7, me->GetPlayer(*me, playerGUID));
+                        Talk(SAY_WATERSPEAKER_GORAI_7, player);
                         phaseTimer = 6000;
                     }
                     else if (phase == 8)
                     {
                         Talk(SAY_WATERSPEAKER_GORAI_8);
                         Reset();
+                        return;
                     }
 
                     ++phase;
@@ -2562,8 +2589,91 @@ struct npc_broketooth_leaper : public hozen_grind_baseAI
     }
 };
 
+// Unmasking the Yaungol (30690). The trap belongs to the player who placed it.
+namespace UnmaskingTheYaungol
+{
+    enum : uint32
+    {
+        QuestUnmasking = 30690,
+        Kobai = 61303,
+        BlindedByRage = 118937,
+        AddStealMask = 118985,
+        PossessedByRage = 118987
+    };
+
+    struct go_blinding_rage_trap : GameObjectAI
+    {
+        explicit go_blinding_rage_trap(GameObject* go) : GameObjectAI(go) { }
+
+        void UpdateAI(uint32 diff) override
+        {
+            if (_timer > diff)
+            {
+                _timer -= diff;
+                return;
+            }
+            _timer = 250;
+
+            Unit* owner = me->GetOwner();
+            Player* player = owner ? owner->ToPlayer() : nullptr;
+            if (!player || !player->IsAlive() || player->GetQuestStatus(QuestUnmasking) != QUEST_STATUS_INCOMPLETE)
+                return;
+
+            Creature* kobai = me->FindNearestCreature(Kobai, 4.0f);
+            if (!kobai || !kobai->IsInCombatWith(player) || kobai->HasAura(BlindedByRage))
+                return;
+
+            // Only the trap owner receives the extra action button for this Kobai.
+            if (player->AddAura(BlindedByRage, kobai))
+            {
+                player->CastSpell(player, AddStealMask, true);
+                me->SetLootState(GO_JUST_DEACTIVATED);
+            }
+        }
+
+    private:
+        uint32 _timer = 500;
+    };
+
+    class spell_kunlai_steal_mask : public SpellScript
+    {
+        PrepareSpellScript(spell_kunlai_steal_mask);
+
+        SpellCastResult CheckTarget()
+        {
+            Player* player = GetCaster()->ToPlayer();
+            Unit* kobai = GetExplTargetUnit();
+            if (!player || player->GetQuestStatus(QuestUnmasking) != QUEST_STATUS_INCOMPLETE ||
+                !player->HasAura(AddStealMask) || !kobai || kobai->GetEntry() != Kobai ||
+                !kobai->HasAura(BlindedByRage, player->GetGUID()))
+                return SPELL_FAILED_BAD_TARGETS;
+            return SPELL_CAST_OK;
+        }
+
+        void StealMask(SpellEffIndex /*index*/)
+        {
+            Creature* kobai = GetHitCreature();
+            if (!kobai || !kobai->HasAura(BlindedByRage, GetCaster()->GetGUID()))
+                return;
+
+            // 118987 grants 61336, removes the extra button and summons Malevolent Fury.
+            GetCaster()->CastSpell(GetCaster(), PossessedByRage, true);
+            kobai->DespawnOrUnsummon(3 * IN_MILLISECONDS);
+        }
+
+        void Register() override
+        {
+            OnCheckCast += SpellCheckCastFn(spell_kunlai_steal_mask::CheckTarget);
+            OnEffectHitTarget += SpellEffectFn(spell_kunlai_steal_mask::StealMask, EFFECT_0, SPELL_EFFECT_DUMMY);
+        }
+    };
+}
+
 void AddSC_kun_lai_summit()
 {
+    using namespace UnmaskingTheYaungol;
+    RegisterGameObjectAI(go_blinding_rage_trap);
+    new spell_script<spell_kunlai_steal_mask>("spell_kunlai_steal_mask");
     new creature_script<npc_nessos_the_oracle>("npc_nessos_the_oracle");
     new creature_script<npc_ski_thik>("npc_ski_thik");
     new creature_script<npc_mogujia_soul_caller>("npc_mogujia_soul_caller");

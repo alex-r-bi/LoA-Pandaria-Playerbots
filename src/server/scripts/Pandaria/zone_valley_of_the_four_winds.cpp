@@ -16,6 +16,9 @@
 */
 
 #include "ScriptMgr.h"
+#include "CombatAI.h"
+#include "TemporarySummon.h"
+#include "Vehicle.h"
 #include "ScriptedCreature.h"
 #include "ScriptedGossip.h"
 #include "ScriptedEscortAI.h"
@@ -350,6 +353,99 @@ class npc_ik_thik_warrior : public CreatureScript
         {
             return new npc_ik_thik_warriorAI(creature);
         }
+};
+
+class npc_gilded_fan_mudmug : public CreatureScript
+{
+public:
+    npc_gilded_fan_mudmug() : CreatureScript("npc_gilded_fan_mudmug") { }
+
+    static void Start(Player* player)
+    {
+        if (player->GetQuestStatus(30051) != QUEST_STATUS_INCOMPLETE)
+            return;
+
+        for (TempSummon* summon : player->GetSummons())
+            if (summon->GetEntry() == 58785 && summon->IsAlive() && summon->IsInMap(player))
+                return;
+
+        player->CastSpell(player, 111635, true);
+    }
+
+    bool OnQuestAccept(Player* player, Creature*, Quest const* quest) override
+    {
+        if (quest->GetQuestId() == 30051)
+            Start(player);
+        return false;
+    }
+
+    bool OnGossipHello(Player* player, Creature*) override
+    {
+        Start(player);
+        return false;
+    }
+};
+
+struct npc_gathering_mudmug : public ScriptedAI
+{
+    explicit npc_gathering_mudmug(Creature* creature) : ScriptedAI(creature) { }
+
+    uint32 timer = 0;
+    ObjectGuid lastPool;
+    uint32 barrel = 0;
+
+    void IsSummonedBy(Unit* owner) override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        me->GetMotionMaster()->MoveFollow(owner, 2.0f, PET_FOLLOW_ANGLE);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!me->IsSummon())
+            return;
+        if (timer > diff)
+        {
+            timer -= diff;
+            return;
+        }
+        timer = 1000;
+
+        Unit* owner = me->ToTempSummon()->GetSummoner();
+        Player* player = owner ? owner->ToPlayer() : nullptr;
+        if (!player || !player->IsActiveQuest(30051) || !me->IsWithinDistInMap(player, 80.0f))
+        {
+            me->DespawnOrUnsummon();
+            return;
+        }
+
+        uint32 count = player->GetReqKillOrCastCurrentCount(30051, 58793);
+        uint32 visual = count >= 30 ? 111693 : count >= 20 ? 111692 : count >= 10 ? 111694 : 0;
+        if (visual != barrel)
+        {
+            if (barrel)
+                me->RemoveAurasDueToSpell(barrel);
+            barrel = visual;
+            if (barrel)
+                me->CastSpell(me, barrel, true);
+        }
+
+        Creature* pool = me->FindNearestCreature(58786, 9.0f);
+        if (!pool || !player->IsWithinDistInMap(pool, 12.0f) || player->GetQuestStatus(30051) != QUEST_STATUS_INCOMPLETE)
+        {
+            me->RemoveAurasDueToSpell(111655);
+            return;
+        }
+
+        // Gathering periodically casts 111654 on the summoner. Leave the pool
+        // available to other players and move on when this gathering ends.
+        if (pool->GetGUID() != lastPool && !me->HasAura(111655))
+        {
+            me->SetFacingToObject(pool);
+            me->CastSpell(me, 111655, true);
+            lastPool = pool->GetGUID();
+        }
+    }
 };
 
 // Muddy Water quest
@@ -2174,6 +2270,55 @@ struct npc_vfw_unbarreled_pandaren : public customCreatureAI
     }
 };
 
+struct npc_li_li_day_off : public ScriptedAI
+{
+    explicit npc_li_li_day_off(Creature* creature) : ScriptedAI(creature) { }
+
+    uint32 timer = 0;
+
+    void IsSummonedBy(Unit* owner) override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        me->GetMotionMaster()->MoveFollow(owner, 2.0f, PET_FOLLOW_ANGLE);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!me->IsSummon())
+            return;
+        if (timer > diff)
+        {
+            timer -= diff;
+            return;
+        }
+        timer = 1000;
+
+        Unit* owner = me->ToTempSummon()->GetSummoner();
+        Player* player = owner ? owner->ToPlayer() : nullptr;
+        if (!player || player->GetQuestStatus(29950) != QUEST_STATUS_INCOMPLETE ||
+            !me->IsWithinDistInMap(player, 80.0f))
+        {
+            me->DespawnOrUnsummon();
+            return;
+        }
+
+        if (!player->IsAlive() || !me->IsWithinDistInMap(player, 15.0f))
+            return;
+
+        uint32 credit;
+        switch (player->GetAreaId())
+        {
+            case 5986: credit = 56546; break; // Silken Fields
+            case 5973: credit = 56547; break; // New Cifera
+            case 6021: credit = 56548; break; // Huangtze Falls
+            default: return;
+        }
+
+        if (!player->GetReqKillOrCastCurrentCount(29950, credit))
+            player->KilledMonsterCredit(credit);
+    }
+};
+
 // Prey Pounce 129496
 class spell_vfw_prey_pounce : public SpellScript
 {
@@ -2283,8 +2428,241 @@ class spell_vfw_breaking_barrel : public AuraScript
     }
 };
 
+class npc_pools_of_purity_ashyo : public CreatureScript
+{
+public:
+    npc_pools_of_purity_ashyo() : CreatureScript("npc_pools_of_purity_ashyo") { }
+
+    static bool CanWatch(Player* player, Creature* ashyo)
+    {
+        return ashyo->IsWithinDist3d(374.6f, 353.5f, 186.0f, 12.0f) &&
+            player->GetQuestStatus(29577) == QUEST_STATUS_INCOMPLETE && !player->HasAura(107031);
+    }
+
+    bool OnGossipHello(Player* player, Creature* ashyo) override
+    {
+        if (!CanWatch(player, ashyo))
+            return false;
+
+        player->PrepareQuestMenu(ashyo->GetGUID());
+        player->ADD_GOSSIP_ITEM(GOSSIP_ICON_CHAT, "I am ready to see your vision.", GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF);
+        player->SEND_GOSSIP_MENU(player->GetGossipTextId(ashyo), ashyo->GetGUID());
+        return true;
+    }
+
+    bool OnGossipSelect(Player* player, Creature* ashyo, uint32 sender, uint32 action) override
+    {
+        if (sender != GOSSIP_SENDER_MAIN || action != GOSSIP_ACTION_INFO_DEF || !CanWatch(player, ashyo))
+            return false;
+
+        player->CLOSE_GOSSIP_MENU();
+        player->CastSpell(player, 107031, true); // Ashyo's Vision: summon the ritual actor
+        return true;
+    }
+};
+
+struct npc_ashyo_ritual : public ScriptedAI
+{
+    explicit npc_ashyo_ritual(Creature* creature) : ScriptedAI(creature) { }
+
+    uint32 timer = 2000;
+    bool kneeling = false;
+
+    void IsSummonedBy(Unit* owner) override
+    {
+        me->SetReactState(REACT_PASSIVE);
+        me->GetMotionMaster()->MovePoint(1, 370.0f, 348.0f, 186.0f);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (!me->IsSummon())
+            return;
+        if (timer > diff)
+        {
+            timer -= diff;
+            return;
+        }
+
+        Unit* owner = me->ToTempSummon()->GetSummoner();
+        Player* player = owner ? owner->ToPlayer() : nullptr;
+        if (player && player->GetQuestStatus(29577) == QUEST_STATUS_INCOMPLETE &&
+            player->IsAlive() && me->IsWithinDistInMap(player, 30.0f))
+        {
+            if (!kneeling)
+            {
+                kneeling = true;
+                me->CastSpell(me, 107838, true);
+                me->CastSpell(me, 131525, true); // Golden Dream
+                timer = 6000;
+                return;
+            }
+            player->KilledMonsterCredit(56113);
+        }
+        if (player)
+            player->RemoveAurasDueToSpell(107031);
+        me->DespawnOrUnsummon();
+    }
+};
+
+namespace UnyieldingFists
+{
+    enum : uint32
+    {
+        WayOfTheFists = 106695,
+        Strike = 106696,
+        StrikeCredit = 106697,
+        StopTraining = 106795
+    };
+
+    struct Trial
+    {
+        uint32 Quest;
+        uint32 Vehicle;
+        uint32 Stack;
+        uint32 FocusPeriod;
+        uint32 BroadcastTextId;
+    };
+
+    static constexpr Trial Trials[] =
+    {
+        { 29984, 56738, 56797, 3000, 55821 },
+        { 29987, 56813, 56800, 2500, 55822 },
+        { 29989, 56814, 56801, 2000, 55823 }
+    };
+
+    class npc_master_bruised_paw : public CreatureScript
+    {
+    public:
+        npc_master_bruised_paw() : CreatureScript("npc_master_bruised_paw") { }
+
+        bool OnGossipHello(Player* player, Creature* creature) override
+        {
+            player->PrepareQuestMenu(creature->GetGUID());
+            for (Trial const& trial : Trials)
+                if (player->GetQuestStatus(trial.Quest) == QUEST_STATUS_INCOMPLETE)
+                    if (BroadcastText const* text = sObjectMgr->GetBroadcastText(trial.BroadcastTextId))
+                        player->ADD_GOSSIP_ITEM(GOSSIP_ICON_CHAT, text->GetText(player->GetSession()->GetSessionDbLocaleIndex(), player->GetGender()),
+                            GOSSIP_SENDER_MAIN, trial.Quest);
+
+            player->SEND_GOSSIP_MENU(player->GetGossipTextId(creature), creature->GetGUID());
+            return true;
+        }
+
+        bool OnGossipSelect(Player* player, Creature* creature, uint32 /*sender*/, uint32 action) override
+        {
+            player->CLOSE_GOSSIP_MENU();
+            if (player->GetVehicle() || player->IsInCombat() || player->GetQuestStatus(action) != QUEST_STATUS_INCOMPLETE)
+                return true;
+
+            for (Trial const& trial : Trials)
+                if (action == trial.Quest)
+                {
+                    Position pos = creature->GetNearPosition(4.0f, 0.0f);
+                    pos.SetOrientation(creature->GetOrientation());
+                    if (Creature* seat = player->SummonCreature(trial.Vehicle, pos, TEMPSUMMON_TIMED_DESPAWN, 180s, 0, player->GetGUID()))
+                        player->EnterVehicle(seat, 0);
+                    break;
+                }
+            return true;
+        }
+    };
+
+    struct npc_unyielding_fist : public VehicleAI
+    {
+        explicit npc_unyielding_fist(Creature* creature) : VehicleAI(creature)
+        {
+            for (Trial const& trial : Trials)
+                if (trial.Vehicle == me->GetEntry())
+                    _trial = &trial;
+        }
+
+        void PassengerBoarded(Unit* who, int8 /*seat*/, bool apply) override
+        {
+            if (!apply)
+            {
+                who->RemoveAurasDueToSpell(WayOfTheFists);
+                if (Creature* stack = ObjectAccessor::GetCreature(*me, _stack))
+                    stack->DespawnOrUnsummon();
+                me->DespawnOrUnsummon(1);
+                return;
+            }
+
+            if (!_trial || who->GetGUID() != me->GetPrivateObjectOwner())
+                return;
+
+            me->SetControlled(true, UNIT_STATE_ROOT);
+            who->CastSpell(who, WayOfTheFists, true);
+            if (Creature* stack = me->SummonCreature(_trial->Stack, me->GetNearPosition(1.5f, 0.0f),
+                TEMPSUMMON_TIMED_DESPAWN, 180s, 0, who->GetGUID()))
+            {
+                stack->SetFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NON_ATTACKABLE | UNIT_FLAG_NOT_SELECTABLE);
+                _stack = stack->GetGUID();
+            }
+        }
+
+        void SpellHit(Unit* caster, SpellInfo const* spell) override
+        {
+            if (!_trial || (spell->Id != Strike && spell->Id != StopTraining) || !me->GetVehicleKit())
+                return;
+
+            Unit* rider = me->GetVehicleKit()->GetPassenger(0);
+            // Both actions use SPELL_ATTR6_CAST_BY_CHARMER and target the rider's vehicle.
+            if (!rider || caster != rider || rider->GetGUID() != me->GetPrivateObjectOwner() || !rider->IsPlayer())
+                return;
+
+            if (spell->Id == StopTraining)
+            {
+                rider->ExitVehicle();
+                return;
+            }
+
+            Player* player = rider->ToPlayer();
+            bool success = player->GetPower(POWER_ALTERNATE_POWER) >= 80;
+            _elapsed = 0;
+            player->SetPower(POWER_ALTERNATE_POWER, 0);
+            if (success && player->GetQuestStatus(_trial->Quest) == QUEST_STATUS_INCOMPLETE &&
+                ObjectAccessor::GetCreature(*me, _stack))
+            {
+                player->CastSpell(player, StrikeCredit, true);
+                if (player->GetQuestStatus(_trial->Quest) == QUEST_STATUS_COMPLETE)
+                    player->ExitVehicle();
+            }
+        }
+
+        void UpdateAI(uint32 diff) override
+        {
+            VehicleAI::UpdateAI(diff);
+            if (!_trial || !me->GetVehicleKit())
+                return;
+
+            Unit* rider = me->GetVehicleKit()->GetPassenger(0);
+            if (!rider || !rider->IsPlayer())
+                return;
+            if (!rider->HasAura(WayOfTheFists) || rider->ToPlayer()->GetQuestStatus(_trial->Quest) != QUEST_STATUS_INCOMPLETE)
+            {
+                rider->ExitVehicle();
+                return;
+            }
+
+            // The focus bar fills and wraps. Every strike restarts the cycle.
+            _elapsed = (_elapsed + diff) % _trial->FocusPeriod;
+            rider->SetPower(POWER_ALTERNATE_POWER, _elapsed * 100 / _trial->FocusPeriod);
+        }
+
+    private:
+        Trial const* _trial = nullptr;
+        uint32 _elapsed = 0;
+        ObjectGuid _stack;
+    };
+}
+
 void AddSC_valley_of_the_four_winds()
 {
+    new UnyieldingFists::npc_master_bruised_paw();
+    new npc_pools_of_purity_ashyo();
+    new creature_script<npc_ashyo_ritual>("npc_ashyo_ritual");
+    new creature_script<UnyieldingFists::npc_unyielding_fist>("npc_unyielding_fist");
     // Rare Mobs
     new npc_bonobos();
     new npc_sele_na();
@@ -2296,6 +2674,8 @@ void AddSC_valley_of_the_four_winds()
     // Quests
     new spell_gen_gather_muddy_water();
     new spell_gen_gather_muddy_water_aura();
+    new npc_gilded_fan_mudmug();
+    new creature_script<npc_gathering_mudmug>("npc_gathering_mudmug");
     new npc_orange_painted_turnip();
     new spell_vfw_disoriented();
     new npc_q29982();
@@ -2323,6 +2703,7 @@ void AddSC_valley_of_the_four_winds()
     new creature_script<npc_vfw_wildscale_herbalist>("npc_vfw_wildscale_herbalist");
     new creature_script<npc_vfw_ikthik_vanguard>("npc_vfw_ikthik_vanguard");
     new creature_script<npc_vfw_darkhide>("npc_vfw_darkhide");
+    new creature_script<npc_li_li_day_off>("npc_li_li_day_off");
     new creature_script<npc_vfw_barrel_of_fireworks>("npc_vfw_barrel_of_fireworks");
     new creature_script<npc_vfw_ik_thik_wing_commander>("npc_vfw_ik_thik_wing_commander");
     new creature_script<npc_vfw_manifestation_of_fear>("npc_vfw_manifestation_of_fear");
