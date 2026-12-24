@@ -579,7 +579,9 @@ AiPlayerbot.SaveManaThreshold = 60
 # threat reaches this percentage of the main tank's threat, and goes on when it is below it again. Taunts stay
 # allowed, and mobs that the bot holds itself are not affected. A melee attacker pulls at 110%, so stay well below.
 # Also, when nobody has the main tank role in the raid, a real player who tanks counts as main tank before any bot.
-# Default: 0 (disabled), suggested: 70
+# Tank bots start with this on when the value is not 0. "co +threat limit" and "co -threat limit" switch it per bot; if the
+# value is 0, the command uses 70.
+# Default: 0 (tank bots start with it off), suggested: 70
 AiPlayerbot.OffTankThreatLimit = 0
 
 # When a ready check is issued out of combat, bots refresh missing/short buffs before reporting ready.

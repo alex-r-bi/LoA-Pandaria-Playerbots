@@ -670,7 +670,7 @@ public:
     bool IsActive() override;
 };
 
-// Beyond AC (AiPlayerbot.OffTankThreatLimit): the off tank is still swinging at a target whose threat it has to hold.
+// Beyond AC ("threat limit" strategy): the off tank is still swinging at a target whose threat it has to hold.
 class OffTankThreatLimitTrigger : public Trigger
 {
 public:

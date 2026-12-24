@@ -201,27 +201,38 @@ ObjectGuid PlayerBotSpec::GetMainTankGuid(Group* group)
     }
 
     // Nobody has the main tank role: the first living tank, as in AC. The member list runs from the newest member to the
-    // oldest, so that is usually the bot invited last, which then taunts off the player who tanks. With
-    // AiPlayerbot.OffTankThreatLimit (beyond AC, off by default) a real player goes before the bots.
+    // oldest, so that is usually the bot invited last, which then taunts off the player who tanks. Beyond AC: once a
+    // tank bot has the "threat limit" strategy (off by default), a real player goes first, then a bot without it.
     ObjectGuid firstTank = ObjectGuid::Empty;
+    ObjectGuid firstPlayer = ObjectGuid::Empty;
+    ObjectGuid firstUnlimited = ObjectGuid::Empty;
+    bool limited = false;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
         if (!member || !IsTank(member) || !member->IsAlive())
             continue;
 
-        if (!sPlayerbotAIConfig->offTankThreatLimit)
-            return member->GetGUID();
+        if (firstTank.IsEmpty())
+            firstTank = member->GetGUID();
 
         PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
         if (!memberAI || memberAI->IsRealPlayer())
-            return member->GetGUID();
-
-        if (firstTank.IsEmpty())
-            firstTank = member->GetGUID();
+        {
+            if (firstPlayer.IsEmpty())
+                firstPlayer = member->GetGUID();
+        }
+        else if (memberAI->HasStrategy("threat limit", BOT_STATE_COMBAT))
+            limited = true;
+        else if (firstUnlimited.IsEmpty())
+            firstUnlimited = member->GetGUID();
     }
 
-    return firstTank;
+    if (!limited)
+        return firstTank;
+    if (!firstPlayer.IsEmpty())
+        return firstPlayer;
+    return firstUnlimited.IsEmpty() ? firstTank : firstUnlimited;
 }
 
 bool PlayerBotSpec::IsMainTank(Player* player)

@@ -35,8 +35,8 @@ public:
     std::string const GetTargetName() override { return "tank target"; }
 };
 
-// Beyond AC (AiPlayerbot.OffTankThreatLimit): ends the running melee swing. AttackAction::Attack starts it again once
-// TankAssistStrategy::ShouldHoldThreat() is false.
+// Beyond AC ("threat limit" strategy): ends the running melee swing. AttackAction::Attack starts it again once
+// ThreatLimitStrategy::ShouldHoldThreat() is false.
 class OffTankStopAttackAction : public Action
 {
 public:

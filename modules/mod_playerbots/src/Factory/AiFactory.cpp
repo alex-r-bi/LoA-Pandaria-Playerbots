@@ -534,7 +534,12 @@ void AiFactory::AddDefaultCombatStrategies(Player* player, PlayerbotAI* const fa
     }
 
     if (PlayerBotSpec::IsTank(player, true))
+    {
         engine->addStrategy("tank face", false);
+        // Beyond AC (off by default): off tanks stay below the main tank's threat.
+        if (sPlayerbotAIConfig->offTankThreatLimit)
+            engine->addStrategy("threat limit", false);
+    }
     // #593 (AC Bot/Factory/AiFactory.cpp:404-405): AC adds "behind" when IsMelee(bySpec) && IsDps(bySpec). This
     // module's PlayerBotSpec::IsDps ignores bySpec (it asks the engines' strategy types, which are not built yet
     // here) and PlayerBotSpec::IsRanged treats every paladin spec as melee, so AC's by-spec result is spelled out:

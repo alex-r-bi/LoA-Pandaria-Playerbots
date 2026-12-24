@@ -37,6 +37,7 @@
 #include "PullStrategy.h"
 #include "QuestStrategies.h"
 #include "TankAssistStrategy.h"
+#include "ThreatLimitStrategy.h"
 #include "ThreatStrategy.h"
 #include "BattlegroundStrategy.h"
 #include "BgTacticsTB.h"
@@ -101,6 +102,8 @@ public:
 
         creators["tank face"] = &StrategyContext::tank_face;
         creators["threat"] = &StrategyContext::threat;
+        // Beyond AC: an off tank stays below the main tank's threat.
+        creators["threat limit"] = &StrategyContext::threat_limit;
         // AC parity (#141 item 5): "wait for attack" - opt-in, toggled the same way any
         // other named strategy is (ChangeStrategyAction). No bot has it on by default.
         creators["wait for attack"] = &StrategyContext::wait_for_attack;
@@ -215,6 +218,7 @@ private:
 
     static Strategy* tank_face(PlayerbotAI* botAI) { return new TankFaceStrategy(botAI); }
     static Strategy* threat(PlayerbotAI* botAI) { return new ThreatStrategy(botAI); }
+    static Strategy* threat_limit(PlayerbotAI* botAI) { return new ThreatLimitStrategy(botAI); }
     static Strategy* wait_for_attack(PlayerbotAI* botAI) { return new WaitForAttackStrategy(botAI); }
     static Strategy* pvp(PlayerbotAI* botAI) { return new AttackEnemyPlayersStrategy(botAI); }
     static Strategy* rpg(PlayerbotAI* botAI) { return new RpgStrategy(botAI); }

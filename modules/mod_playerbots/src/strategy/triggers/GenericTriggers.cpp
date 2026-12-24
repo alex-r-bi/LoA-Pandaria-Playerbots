@@ -22,7 +22,7 @@
 #include "BattlegroundWS.h"
 #include "CreatureAI.h"
 #include "GameTime.h"
-#include "TankAssistStrategy.h"
+#include "ThreatLimitStrategy.h"
 #include "LastSpellCastValue.h"
 #include "LootObjectStack.h"
 #include "ObjectGuid.h"
@@ -521,7 +521,7 @@ bool TankAssistTrigger::IsActive()
 bool OffTankThreatLimitTrigger::IsActive()
 {
     Unit* target = AI_VALUE(Unit*, "current target");
-    return target && bot->GetVictim() == target && TankAssistStrategy::ShouldHoldThreat(botAI, target);
+    return target && bot->GetVictim() == target && ThreatLimitStrategy::ShouldHoldThreat(botAI, target);
 }
 
 bool IsBehindTargetTrigger::IsActive()
