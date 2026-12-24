@@ -670,6 +670,15 @@ public:
     bool IsActive() override;
 };
 
+// Beyond AC (AiPlayerbot.OffTankThreatLimit): the off tank is still swinging at a target whose threat it has to hold.
+class OffTankThreatLimitTrigger : public Trigger
+{
+public:
+    OffTankThreatLimitTrigger(PlayerbotAI* botAI) : Trigger(botAI, "off tank threat limit") {}
+
+    bool IsActive() override;
+};
+
 class IsBehindTargetTrigger : public Trigger
 {
 public:

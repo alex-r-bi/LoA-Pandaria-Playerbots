@@ -574,6 +574,14 @@ AiPlayerbot.AutoSaveMana = 1
 # Default: 60 (60%)
 AiPlayerbot.SaveManaThreshold = 60
 
+# Keep an off tank bot from pulling a mob off the main tank.
+# While the main tank holds a mob and the bot attacks the same one, the bot stops its attacks and spells once its
+# threat reaches this percentage of the main tank's threat, and goes on when it is below it again. Taunts stay
+# allowed, and mobs that the bot holds itself are not affected. A melee attacker pulls at 110%, so stay well below.
+# Also, when nobody has the main tank role in the raid, a real player who tanks counts as main tank before any bot.
+# Default: 0 (disabled), suggested: 70
+AiPlayerbot.OffTankThreatLimit = 0
+
 # When a ready check is issued out of combat, bots refresh missing/short buffs before reporting ready.
 # A bot that still has buff work it can perform stays not-ready until the ready check ends; this
 # includes missing reagents (the cast is attempted and fails). Uses the always-on "force rebuff"

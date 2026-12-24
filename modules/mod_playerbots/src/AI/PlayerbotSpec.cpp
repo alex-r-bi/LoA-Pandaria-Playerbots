@@ -188,36 +188,46 @@ uint32 PlayerBotSpec::GetGroupTankNum(Player* player)
     return result;
 }
 
-bool PlayerBotSpec::IsMainTank(Player* player)
+ObjectGuid PlayerBotSpec::GetMainTankGuid(Group* group)
 {
-    Group* group = player->GetGroup();
     if (!group)
-    {
-        return false;
-    }
-    ObjectGuid mainTank = ObjectGuid();
+        return ObjectGuid::Empty;
+
     Group::MemberSlotList const& slots = group->GetMemberSlots();
     for (Group::member_citerator itr = slots.begin(); itr != slots.end(); ++itr)
     {
         if (itr->flags & MEMBER_FLAG_MAINTANK)
-        {
-            mainTank = itr->guid;
-            break;
-        }
+            return itr->guid;
     }
-    if (mainTank != ObjectGuid::Empty)
-    {
-        return player->GetGUID() == mainTank;
-    }
+
+    // Nobody has the main tank role: the first living tank, as in AC. The member list runs from the newest member to the
+    // oldest, so that is usually the bot invited last, which then taunts off the player who tanks. With
+    // AiPlayerbot.OffTankThreatLimit (beyond AC, off by default) a real player goes before the bots.
+    ObjectGuid firstTank = ObjectGuid::Empty;
     for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
     {
         Player* member = ref->GetSource();
-        if (IsTank(member) && member->IsAlive())
-        {
-            return player->GetGUID() == member->GetGUID();
-        }
+        if (!member || !IsTank(member) || !member->IsAlive())
+            continue;
+
+        if (!sPlayerbotAIConfig->offTankThreatLimit)
+            return member->GetGUID();
+
+        PlayerbotAI* memberAI = GET_PLAYERBOT_AI(member);
+        if (!memberAI || memberAI->IsRealPlayer())
+            return member->GetGUID();
+
+        if (firstTank.IsEmpty())
+            firstTank = member->GetGUID();
     }
-    return false;
+
+    return firstTank;
+}
+
+bool PlayerBotSpec::IsMainTank(Player* player)
+{
+    ObjectGuid const mainTank = GetMainTankGuid(player->GetGroup());
+    return !mainTank.IsEmpty() && player->GetGUID() == mainTank;
 }
 bool PlayerBotSpec::IsAssistTank(Player* player) { return IsTank(player) && !IsMainTank(player); }
 

@@ -167,6 +167,7 @@ public:
 
         creators["tank face"] = &ActionContext::tank_face;
         creators["tank assist"] = &ActionContext::tank_assist;
+        creators["off tank stop attack"] = &ActionContext::off_tank_stop_attack;
         creators["set facing"] = &ActionContext::set_facing;
         // #149 (AC MovementActions.h:220): ported above, mirrors TankFaceAction.
         creators["set behind"] = &ActionContext::set_behind;
@@ -460,6 +461,7 @@ private:
 
     static Action* tank_face(PlayerbotAI* botAI) { return new TankFaceAction(botAI); }
     static Action* tank_assist(PlayerbotAI* botAI) { return new TankAssistAction(botAI); }
+    static Action* off_tank_stop_attack(PlayerbotAI* botAI) { return new OffTankStopAttackAction(botAI); }
     static Action* set_facing(PlayerbotAI* botAI) { return new SetFacingTargetAction(botAI); }
     static Action* set_behind(PlayerbotAI* botAI) { return new SetBehindTargetAction(botAI); }
     static Action* avoid_aoe(PlayerbotAI* botAI) { return new AvoidAoeAction(botAI); }

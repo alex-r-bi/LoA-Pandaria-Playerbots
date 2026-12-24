@@ -16,6 +16,7 @@
 #include "PlayerbotSpec.h"
 #include "ServerFacade.h"
 #include "SharedDefines.h"
+#include "TankAssistStrategy.h"
 #include "Unit.h"
 #include "WaitForAttackStrategy.h"
 
@@ -195,7 +196,9 @@ bool AttackAction::Attack(Unit* target, bool with_pet /*true*/)
         TC_LOG_DEBUG("playerbots", "[WAITFORATTACK] %s: holding opening attack on %s",
                      bot->GetName().c_str(), target->GetName().c_str());
     }
-    else
+    // Beyond AC (AiPlayerbot.OffTankThreatLimit, off by default): an off tank close to the main tank's threat stays on
+    // the target without swinging at it.
+    else if (!TankAssistStrategy::ShouldHoldThreat(botAI, target))
         bot->Attack(target, melee);
     return true;
 }

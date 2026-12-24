@@ -73,6 +73,7 @@ public:
         creators["almost full health"] = &TriggerContext::AlmostFullHealth;
 
         creators["tank assist"] = &TriggerContext::TankAssist;
+        creators["off tank threat limit"] = &TriggerContext::off_tank_threat_limit;
         creators["lose aggro"] = &TriggerContext::LoseAggro;
         creators["has aggro"] = &TriggerContext::HasAggro;
         creators["being attacked"] = &TriggerContext::BeingAttacked;  // #521 (AC TriggerContext.h:127)
@@ -342,6 +343,7 @@ private:
     static Trigger* EnoughMana(PlayerbotAI* botAI) { return new EnoughManaTrigger(botAI); }
 
     static Trigger* TankAssist(PlayerbotAI* botAI) { return new TankAssistTrigger(botAI); }
+    static Trigger* off_tank_threat_limit(PlayerbotAI* botAI) { return new OffTankThreatLimitTrigger(botAI); }
     static Trigger* LoseAggro(PlayerbotAI* botAI) { return new LoseAggroTrigger(botAI); }
     static Trigger* HasAggro(PlayerbotAI* botAI) { return new HasAggroTrigger(botAI); }
     static Trigger* BeingAttacked(PlayerbotAI* botAI) { return new BeingAttackedTrigger(botAI); }

@@ -35,6 +35,16 @@ public:
     std::string const GetTargetName() override { return "tank target"; }
 };
 
+// Beyond AC (AiPlayerbot.OffTankThreatLimit): ends the running melee swing. AttackAction::Attack starts it again once
+// TankAssistStrategy::ShouldHoldThreat() is false.
+class OffTankStopAttackAction : public Action
+{
+public:
+    OffTankStopAttackAction(PlayerbotAI* botAI) : Action(botAI, "off tank stop attack") {}
+
+    bool Execute(Event event) override;
+};
+
 // #269 (AC ChooseTargetActions.h:39-46): was missing from this fork entirely. No travel dependency.
 class AggressiveTargetAction : public AttackAction
 {

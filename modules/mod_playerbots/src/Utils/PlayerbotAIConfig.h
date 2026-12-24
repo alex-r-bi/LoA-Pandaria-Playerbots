@@ -99,6 +99,7 @@ public:
     uint32 lowMana, mediumMana, highMana;
     bool autoSaveMana;
     uint32 saveManaThreshold;
+    uint32 offTankThreatLimit;  // percent of the main tank's threat, 0 = off (beyond AC)
     // #173 (AC PlayerbotAIConfig.h:189): TellMasterNoFacing's masterless-bot fallback.
     bool randomBotSayWithoutMaster;
     bool autoAvoidAoe;

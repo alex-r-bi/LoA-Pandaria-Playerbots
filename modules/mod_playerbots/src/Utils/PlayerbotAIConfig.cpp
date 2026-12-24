@@ -128,6 +128,7 @@ bool PlayerbotAIConfig::Initialize()
     highMana = sConfigMgr->GetIntDefault("AiPlayerbot.HighMana", 65);
     autoSaveMana = sConfigMgr->GetBoolDefault("AiPlayerbot.AutoSaveMana", true);
     saveManaThreshold = sConfigMgr->GetIntDefault("AiPlayerbot.SaveManaThreshold", 60);
+    offTankThreatLimit = std::max(0, sConfigMgr->GetIntDefault("AiPlayerbot.OffTankThreatLimit", 0));
     randomBotSayWithoutMaster = sConfigMgr->GetBoolDefault("AiPlayerbot.RandomBotSayWithoutMaster", false);
     autoAvoidAoe = sConfigMgr->GetBoolDefault("AiPlayerbot.AutoAvoidAoe", true);
     maxAoeAvoidRadius = sConfigMgr->GetFloatDefault("AiPlayerbot.MaxAoeAvoidRadius", 15.0f);
