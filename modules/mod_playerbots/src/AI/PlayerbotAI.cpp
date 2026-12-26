@@ -1519,9 +1519,14 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 // Defined in strategy/actions/MovementActions.cpp (#590).
 void RefreshBotLiquidMovementFlags(Player* bot);
 
+bool (*PlayerbotAI::PreUpdateHook)(PlayerbotAI* botAI, uint32 elapsed, bool minimal) = nullptr;
+
 void PlayerbotAI::UpdateAIInternal([[maybe_unused]] uint32 elapsed, bool minimal)
 {
     if (bot->IsBeingTeleported() || !bot->IsInWorld())
+        return;
+
+    if (PreUpdateHook && PreUpdateHook(this, elapsed, minimal))
         return;
 
     // Diagnostic (issue #61): dump the roaming/AI state of AiPlayerbot.DebugBotNames every 10 s.
@@ -1725,6 +1730,8 @@ void PlayerbotRecordWorldUpdateDiff(uint32 diff)
     }
 }
 
+bool (*PlayerbotAI::ForceActiveHook)(PlayerbotAI* botAI) = nullptr;
+
 // #72: AC Bot/PlayerbotAI.cpp:4809-4988, 1:1. This fork had AllowActive() stubbed to `return true` (LoA upstream), so
 // BotActiveAlone / smart scale / the ForceWhen* rules did nothing and every bot was always fully active (AC's prod
 // default is 10%). Fork substitutions: IsSelfBot(p) -> the AI of p IsRealPlayer() (master == self, the fork's selfbot
@@ -1746,6 +1753,9 @@ bool PlayerbotAI::AllowActive(ActivityType activityType)
 
     // #218 (BEYOND AC): a bot on its own roam trip's transport leg stays active - minimal ticks slept through the 60 s zeppelin stop.
     if (RoamTransport::OnTransportLeg(bot))
+        return true;
+
+    if (ForceActiveHook && ForceActiveHook(this))
         return true;
 
     // all bots forced active, no rotation or scaling needed

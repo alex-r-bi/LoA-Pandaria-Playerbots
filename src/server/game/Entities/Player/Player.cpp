@@ -1927,6 +1927,9 @@ bool Player::TeleportTo(uint32 mapid, float x, float y, float z, float orientati
     else if (!(options & TELE_TO_NOT_LEAVE_TAXI) && !m_taxi.empty())
         m_taxi.ClearTaxiDestinations();
 
+    // The destination is not out of bounds; the movement handler sets the flag again if it is.
+    RemoveFlag(PLAYER_FIELD_PLAYER_FLAGS, PLAYER_FLAGS_IS_OUT_OF_BOUNDS);
+
     if (m_vehicle)
         ExitVehicle();
 
@@ -18813,6 +18816,8 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
     SetByteValue(PLAYER_BYTES_3, 0, fields[5].GetUInt8());
     SetByteValue(PLAYER_BYTES_3, 1, fields[45].GetUInt8());
     SetUInt32Value(PLAYER_FIELD_PLAYER_FLAGS, fields[11].GetUInt32());
+    // Transient state that may have been saved with the character; do not restore it on login.
+    RemoveFlag(PLAYER_FIELD_PLAYER_FLAGS, PLAYER_FLAGS_IS_OUT_OF_BOUNDS);
     SetInt32Value(PLAYER_FIELD_WATCHED_FACTION_INDEX, fields[44].GetUInt32());
     SetUInt32Value(PLAYER_FIELD_VIRTUAL_PLAYER_REALM, realm.Id.Realm);
 
@@ -20591,7 +20596,7 @@ void Player::_LoadBoundInstances(PreparedQueryResult result)
 
     Group* group = GetGroup();
 
-    //QueryResult* result = CharacterDatabase.PQuery("SELECT id, permanent, map, difficulty, resettime FROM character_instance LEFT JOIN instance ON instance = id WHERE guid = '%u'", GUID_LOPART(m_guid));
+    //QueryResult* result = CharacterDatabase.PQuery("SELECT id, permanent, map, difficulty, resettime, extended FROM character_instance LEFT JOIN instance ON instance = id WHERE guid = '%u'", GUID_LOPART(m_guid));
     if (result)
     {
         do
@@ -20652,7 +20657,8 @@ void Player::_LoadBoundInstances(PreparedQueryResult result)
 
             // since non permanent binds are always solo bind, they can always be reset
             if (InstanceSave* save = sInstanceSaveMgr->AddInstanceSave(mapId, instanceId, Difficulty(difficulty), resetTime, !perm, true))
-               BindToInstance(save, perm, true);
+                if (InstancePlayerBind* bind = BindToInstance(save, perm, true))
+                    bind->extended = perm && fields[5].GetBool();
         }
         while (result->NextRow());
     }
@@ -20747,6 +20753,9 @@ InstancePlayerBind* Player::BindToInstance(InstanceSave* save, bool permanent, b
                     stmt->setUInt32(3, bind.save->GetInstanceId());
 
                     CharacterDatabase.Execute(stmt);
+
+                    // the statement clears it as well: an extension belongs to the lock it was set on
+                    bind.extended = false;
                 }
             }
             else
@@ -20780,6 +20789,39 @@ InstancePlayerBind* Player::BindToInstance(InstanceSave* save, bool permanent, b
     }
 
     return nullptr;
+}
+
+// Extends a permanent raid/heroic lock past its next reset, or takes that back
+bool Player::SetInstanceExtended(uint32 mapId, Difficulty difficulty, bool extended)
+{
+    // both values come from the client
+    if (uint32(difficulty) >= MAX_DIFFICULTY)
+        return false;
+
+    // raids only, as in AC: heroic dungeon locks have a global reset too
+    MapEntry const* mapEntry = sMapStore.LookupEntry(mapId);
+    if (!mapEntry || !mapEntry->IsRaid())
+        return false;
+
+    BoundInstancesMap::iterator itr = m_boundInstances[difficulty].find(mapId);
+    if (itr == m_boundInstances[difficulty].end() || !itr->second.perm)
+        return false;
+
+    // only locks that end with the global reset can be extended
+    if (!sInstanceSaveMgr->GetResetTimeFor(mapId, difficulty))
+        return false;
+
+    if (itr->second.extended == extended)
+        return true;
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_INSTANCE_EXTENDED);
+    stmt->setBool(0, extended);
+    stmt->setUInt32(1, GetGUID().GetCounter());
+    stmt->setUInt32(2, itr->second.save->GetInstanceId());
+    CharacterDatabase.Execute(stmt);
+
+    itr->second.extended = extended;
+    return true;
 }
 
 void Player::BindToInstance()
@@ -20835,7 +20877,7 @@ void Player::SendRaidInfo()
                     data.WriteBit(instanceGUID[1]);
                     data.WriteBit(instanceGUID[2]);
                     data.WriteBit(instanceGUID[6]);
-                    data.WriteBit(0);                           // extended = 1
+                    data.WriteBit(itr.second.extended);         // extended = 1
                     data.WriteBit(instanceGUID[0]);
                     data.WriteBit(instanceGUID[5]);
                     data.WriteBit(instanceGUID[4]);
@@ -20873,7 +20915,7 @@ void Player::SendRaidInfo()
                     data.WriteByteSeq(instanceGUID[4]);
                     data.WriteByteSeq(instanceGUID[2]);
                     data.WriteByteSeq(instanceGUID[0]);
-                    data << uint32(save->GetResetTime() - now); // Reset time.
+                    data << uint32(sInstanceSaveMgr->GetLockEndTime(save, itr.second.extended) - now); // Reset time.
                     data << uint32(completedEncounters);        // completed encounters mask
                     data.WriteByteSeq(instanceGUID[1]);
                     data << uint32(save->GetMapId());           // map id
