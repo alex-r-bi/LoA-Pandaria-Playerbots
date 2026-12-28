@@ -105,7 +105,7 @@ uint32 const SpellWeakness[NUM_WEAKNESS] = { SPELL_FIRE_WEAKNESS, SPELL_FROST_WE
 
 struct boss_ossirian : public BossAI
 {
-    boss_ossirian(Creature* creature) : BossAI(creature, DATA_OSSIRIAN), _nextCrystal(1), _firstCrystalPlaced(false), _saidIntro(false) { }
+    boss_ossirian(Creature* creature) : BossAI(creature, DATA_OSSIRIAN), _nextCrystal(1), _firstCrystalPlaced(false), _saidIntro(false), _sandstorm(false) { }
 
     void Reset() override
     {
@@ -113,6 +113,7 @@ struct boss_ossirian : public BossAI
         _nextCrystal = urand(1, NUM_CRYSTALS - 1);
         _firstCrystalGUID = ObjectGuid::Empty;
         _firstCrystalPlaced = false;
+        StopSandstorm();
     }
 
     void JustEngagedWith(Unit* who) override
@@ -129,6 +130,7 @@ struct boss_ossirian : public BossAI
 
         WorldPackets::Misc::Weather weather(WEATHER_STATE_HEAVY_SANDSTORM, 1.0f);
         me->GetMap()->SendToPlayers(weather.Write());
+        _sandstorm = true;
 
         PlaceFirstCrystal();
         for (uint8 i = 0; i < 3; ++i)
@@ -150,6 +152,16 @@ struct boss_ossirian : public BossAI
         summons.Summon(summon);
     }
 
+    void SummonedCreatureDespawn(Creature* summon) override
+    {
+        BossAI::SummonedCreatureDespawn(summon);
+
+        // the crystal has no owner, so it does not go away with its trigger by itself
+        if (summon->GetEntry() == NPC_OSSIRIAN_TRIGGER)
+            if (GameObject* crystal = summon->FindNearestGameObject(GO_OSSIRIAN_CRYSTAL, 5.0f))
+                crystal->Delete();
+    }
+
     void KilledUnit(Unit* victim) override
     {
         if (victim->GetTypeId() == TYPEID_PLAYER)
@@ -160,6 +172,7 @@ struct boss_ossirian : public BossAI
     {
         Talk(SAY_DEATH);
         _JustDied();
+        StopSandstorm();
     }
 
     void SpellHit(Unit* /*caster*/, SpellInfo const* spell) override
@@ -255,14 +268,26 @@ private:
         return false;
     }
 
-    // The crystal belongs to its trigger and disappears with it
+    // No owner, as in AC: the trigger is hostile to players, and a crystal that belongs to it would be too. The client does
+    // not let anybody click that one.
     GameObject* SpawnCrystal(Position const& pos)
     {
         Creature* trigger = me->SummonCreature(NPC_OSSIRIAN_TRIGGER, pos);
         if (!trigger)
             return nullptr;
 
-        return trigger->SummonGameObject(GO_OSSIRIAN_CRYSTAL, pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), pos.GetOrientation(), { }, 0);
+        return trigger->SummonGameObject(GO_OSSIRIAN_CRYSTAL, pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ(), pos.GetOrientation(), { }, 0, GO_SUMMON_TIMED_DESPAWN);
+    }
+
+    // The storm covers the whole map and the client keeps it until it is told otherwise
+    void StopSandstorm()
+    {
+        if (!_sandstorm)
+            return;
+
+        _sandstorm = false;
+        WorldPackets::Misc::Weather weather(WEATHER_STATE_FINE);
+        me->GetMap()->SendToPlayers(weather.Write());
     }
 
     void PlaceFirstCrystal()
@@ -288,6 +313,7 @@ private:
     uint8 _nextCrystal;
     bool _firstCrystalPlaced;
     bool _saidIntro;
+    bool _sandstorm;
 };
 
 struct go_ossirian_crystal : public GameObjectAI
