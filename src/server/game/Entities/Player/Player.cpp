@@ -16041,7 +16041,19 @@ void Player::SendPreparedQuest(WorldObject* source)
         if (Quest const* quest = sObjectMgr->GetQuestTemplate(questId))
         {
             if (qmi0.QuestIcon == 4)
+            {
+                // The single-quest shortcut skips HandleQuestgiverCompleteQuest. A synced delivery
+                // can have the supplied item and full credit but still be marked incomplete.
+                if (quest->GetSrcItemId() && quest->Objectives.size() == 1 && GetQuestStatus(questId) == QUEST_STATUS_INCOMPLETE)
+                {
+                    QuestObjective const& objective = quest->Objectives.front();
+                    if (objective.Type == QUEST_OBJECTIVE_ITEM && objective.ObjectID == quest->GetSrcItemId() &&
+                        HasItemCount(objective.ObjectID, objective.Amount) && CanCompleteQuest(questId))
+                        CompleteQuest(questId);
+                }
+
                 PlayerTalkClass->SendQuestGiverRequestItems(quest, source->GetGUID(), CanRewardQuest(quest, false), true);
+            }
             // Send completable on repeatable and autoCompletable quest if player don't have quest
             /// @todo verify if check for !quest->IsDaily() is really correct (possibly not)
             else if (!source->hasQuest(questId) && !source->hasInvolvedQuest(questId))
@@ -19355,7 +19367,8 @@ bool Player::LoadFromDB(ObjectGuid guid, CharacterDatabaseQueryHolder const& hol
         SetSkill(SKILL_POLEARMS, 0, 0, 0);
 
     // must be before inventory (some items required reputation check)
-    m_reputationMgr->LoadFromDB(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_REPUTATION));
+    m_reputationMgr->LoadFromDB(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_REPUTATION),
+        holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_REPUTATION_BONUSES));
 
     _LoadInventory(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_INVENTORY), time_diff);
 
