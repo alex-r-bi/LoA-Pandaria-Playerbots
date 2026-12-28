@@ -73,6 +73,8 @@ bool AttackAnythingAction::isUseful()
     return true;
 }
 
+bool OffTankStopAttackAction::Execute(Event /*event*/) { return bot->AttackStop(); }
+
 bool DropTargetAction::Execute(Event event)
 {
     Unit* target = context->GetValue<Unit*>("current target")->Get();

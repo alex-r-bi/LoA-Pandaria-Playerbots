@@ -44,28 +44,10 @@ constexpr int8 squareIndex = 5;
 constexpr int8 crossIndex = 6;
 constexpr int8 skullIndex = 7;
 
-// 5.4.8: AC GetMainTankGuid (Bot/PlayerbotAI.cpp:2572-2592) is not on the fork's PlayerbotAI;
-// copied with PlayerBotSpec::IsTank (AI/PlayerbotSpec.h:11).
+// 5.4.8: AC GetMainTankGuid (Bot/PlayerbotAI.cpp:2572-2592) lives in PlayerBotSpec on this fork.
 ObjectGuid GetMainTankGuid(Group* group)
 {
-    if (!group)
-        return ObjectGuid::Empty;
-
-    Group::MemberSlotList const& slots = group->GetMemberSlots();
-    for (Group::member_citerator itr = slots.begin(); itr != slots.end(); ++itr)
-    {
-        if (itr->flags & MEMBER_FLAG_MAINTANK)
-            return itr->guid;
-    }
-
-    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-    {
-        Player* member = ref->GetSource();
-        if (member && PlayerBotSpec::IsTank(member) && member->IsAlive())
-            return member->GetGUID();
-    }
-
-    return ObjectGuid::Empty;
+    return PlayerBotSpec::GetMainTankGuid(group);
 }
 }
 
