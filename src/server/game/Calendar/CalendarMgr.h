@@ -21,6 +21,8 @@
 #include "Common.h"
 #include "WorldPacket.h"
 
+class Player;
+
 enum CalendarMailAnswers
 {
     // else
@@ -121,9 +123,16 @@ enum CalendarError
     CALENDAR_ERROR_NO_MODERATOR                 = 40
 };
 
-#define CALENDAR_MAX_EVENTS         30
-#define CALENDAR_MAX_GUILD_EVENTS   100
-#define CALENDAR_MAX_INVITES        100
+enum CalendarLimits
+{
+    CALENDAR_MAX_EVENTS                 = 30,
+    CALENDAR_MAX_GUILD_EVENTS           = 100,
+    CALENDAR_MAX_INVITES                = 100,
+    CALENDAR_MAX_TITLE_LENGTH           = 31,           // characters, as in the client's edit box
+    CALENDAR_MAX_DESCRIPTION_LENGTH     = 255,          // characters, as in the client's edit box
+    CALENDAR_CREATE_EVENT_COOLDOWN      = 5,
+    CALENDAR_OLD_EVENTS_DELETION_TIME   = 1 * MONTH
+};
 
 struct CalendarInvitePacketInfo
 {
@@ -249,6 +258,9 @@ struct CalendarEvent
         bool IsGuildEvent() const { return _flags & CALENDAR_FLAG_GUILD_EVENT; }
         bool IsGuildAnnouncement() const { return _flags & CALENDAR_FLAG_WITHOUT_INVITES; }
 
+        static bool IsGuildEvent(uint32 flags) { return (flags & CALENDAR_FLAG_GUILD_EVENT) != 0; }
+        static bool IsGuildAnnouncement(uint32 flags) { return (flags & CALENDAR_FLAG_WITHOUT_INVITES) != 0; }
+
         std::string BuildCalendarMailSubject(uint64 remover) const;
         std::string BuildCalendarMailBody() const;
 
@@ -287,10 +299,17 @@ class CalendarMgr
         void LoadFromDB();
 
         CalendarEvent* GetEvent(uint64 eventId) const;
+        bool HasGuildEventRight(uint32 guildId, Player const* player) const;
+        bool CanEditEvent(CalendarEvent const& calendarEvent, Player const* player) const;
+        bool CanViewEvent(CalendarEvent const& calendarEvent, Player const* player) const;
         CalendarEventStore const& GetEvents() const { return _events; }
+        CalendarEventStore GetEventsCreatedBy(ObjectGuid guid, bool includeGuildEvents = false) const;
+        CalendarEventStore GetGuildEvents(uint32 guildId) const;
         CalendarEventStore GetPlayerEvents(ObjectGuid guid);
 
         CalendarInvite* GetInvite(uint64 inviteId) const;
+        CalendarInvite* GetEventInvite(uint64 eventId, uint64 inviteId) const;
+        CalendarInvite* GetEventInviteForPlayer(uint64 eventId, ObjectGuid inviteeGuid) const;
         CalendarEventInviteStore const& GetInvites() const { return _invites; }
         CalendarInviteStore const& GetEventInvites(uint64 eventId);
         CalendarInviteStore GetPlayerInvites(ObjectGuid guid);
@@ -312,6 +331,7 @@ class CalendarMgr
 
         void RemoveAllPlayerEventsAndInvites(ObjectGuid guid);
         void RemovePlayerGuildEventsAndSignups(ObjectGuid guid, uint32 guildId);
+        void DeleteOldEvents();
 
         void SendCalendarEvent(ObjectGuid playerGuid, CalendarEvent const& calendarEvent, CalendarSendEventType sendType);
         void SendCalendarEventInvite(CalendarInvite const& invite);

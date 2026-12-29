@@ -16,6 +16,7 @@
 */
 
 #include "CalendarMgr.h"
+#include "CharacterCache.h"
 #include "QueryResult.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
@@ -23,6 +24,7 @@
 #include "GuildMgr.h"
 #include "ObjectAccessor.h"
 #include "Opcodes.h"
+#include "World.h"
 
 CalendarInvite::~CalendarInvite()
 {
@@ -90,6 +92,10 @@ void CalendarMgr::LoadFromDB()
     TC_LOG_INFO("server.loading", ">> Loaded %u calendar events", count);
     count = 0;
 
+    std::set<uint64> eventIds;
+    for (CalendarEvent* calendarEvent : _events)
+        eventIds.insert(calendarEvent->GetEventId());
+
     //                                                       0   1      2        3       4       5           6     7
     if (QueryResult result = CharacterDatabase.Query("SELECT id, event, invitee, sender, status, statustime, `rank`, `text` FROM calendar_invites"))
         do
@@ -98,6 +104,17 @@ void CalendarMgr::LoadFromDB()
 
             uint64 inviteId             = fields[0].GetUInt64();
             uint64 eventId              = fields[1].GetUInt64();
+
+            // Event ids are reused, so an invite without an event would join the next event that gets the id
+            if (eventIds.find(eventId) == eventIds.end())
+            {
+                TC_LOG_ERROR("server.loading", "Calendar invite " UI64FMTD " belongs to event " UI64FMTD ", which doesn't exist. Deleted.", inviteId, eventId);
+                CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CALENDAR_INVITE);
+                stmt->setUInt64(0, inviteId);
+                CharacterDatabase.Execute(stmt);
+                continue;
+            }
+
             ObjectGuid invitee(HighGuid::Player, fields[2].GetUInt32());
             ObjectGuid senderGUID(HighGuid::Player, fields[3].GetUInt32());
             CalendarInviteStatus status = CalendarInviteStatus(fields[4].GetUInt8());
@@ -186,8 +203,8 @@ void CalendarMgr::RemoveEvent(uint64 eventId, ObjectGuid remover)
     trans->Append(stmt);
     CharacterDatabase.CommitTransaction(trans);
 
-    delete calendarEvent;
     _events.erase(calendarEvent);
+    delete calendarEvent;
 }
 
 void CalendarMgr::RemoveInvite(uint64 inviteId, uint64 eventId, uint64 remover)
@@ -259,9 +276,10 @@ void CalendarMgr::UpdateInvite(CalendarInvite* invite)
 
 void CalendarMgr::RemoveAllPlayerEventsAndInvites(ObjectGuid guid)
 {
-    for (CalendarEventStore::const_iterator itr = _events.begin(); itr != _events.end(); ++itr)
-        if ((*itr)->GetCreatorGUID() == guid)
-            RemoveEvent((*itr)->GetEventId(), ObjectGuid::Empty); // don't send mail if removing a character
+    // RemoveEvent changes _events, so go through a copy
+    CalendarEventStore events = GetEventsCreatedBy(guid, true);
+    for (CalendarEvent* calendarEvent : events)
+        RemoveEvent(calendarEvent->GetEventId(), ObjectGuid::Empty); // don't send mail if removing a character
 
     CalendarInviteStore playerInvites = GetPlayerInvites(guid);
     for (CalendarInviteStore::const_iterator itr = playerInvites.begin(); itr != playerInvites.end(); ++itr)
@@ -270,15 +288,28 @@ void CalendarMgr::RemoveAllPlayerEventsAndInvites(ObjectGuid guid)
 
 void CalendarMgr::RemovePlayerGuildEventsAndSignups(ObjectGuid guid, uint32 guildId)
 {
-    for (CalendarEventStore::const_iterator itr = _events.begin(); itr != _events.end(); ++itr)
-        if ((*itr)->GetCreatorGUID() == guid && ((*itr)->IsGuildEvent() || (*itr)->IsGuildAnnouncement()))
-            RemoveEvent((*itr)->GetEventId(), guid);
+    // RemoveEvent changes _events, so go through a copy
+    CalendarEventStore events = GetEventsCreatedBy(guid, true);
+    for (CalendarEvent* calendarEvent : events)
+        if (calendarEvent->IsGuildEvent() || calendarEvent->IsGuildAnnouncement())
+            RemoveEvent(calendarEvent->GetEventId(), guid);
 
     CalendarInviteStore playerInvites = GetPlayerInvites(guid);
     for (CalendarInviteStore::const_iterator itr = playerInvites.begin(); itr != playerInvites.end(); ++itr)
         if (CalendarEvent* calendarEvent = GetEvent((*itr)->GetEventId()))
             if (calendarEvent->IsGuildEvent() && calendarEvent->GetGuildId() == guildId)
                 RemoveInvite((*itr)->GetInviteId(), (*itr)->GetEventId(), guid);
+}
+
+void CalendarMgr::DeleteOldEvents()
+{
+    time_t oldEventsTime = time(NULL) - CALENDAR_OLD_EVENTS_DELETION_TIME;
+
+    // RemoveEvent changes _events, so go through a copy
+    CalendarEventStore events = _events;
+    for (CalendarEvent* calendarEvent : events)
+        if (calendarEvent->GetEventTime() < oldEventsTime)
+            RemoveEvent(calendarEvent->GetEventId(), ObjectGuid::Empty);
 }
 
 CalendarEvent* CalendarMgr::GetEvent(uint64 eventId) const
@@ -291,6 +322,61 @@ CalendarEvent* CalendarMgr::GetEvent(uint64 eventId) const
     return NULL;
 }
 
+bool CalendarMgr::HasGuildEventRight(uint32 guildId, Player const* player) const
+{
+    if (!player || !guildId || player->GetGuildId() != guildId)
+        return false;
+
+    Guild* guild = sGuildMgr->GetGuildById(guildId);
+    return guild && guild->CanCreateGuildEvent(player->GetGUID());
+}
+
+bool CalendarMgr::CanEditEvent(CalendarEvent const& calendarEvent, Player const* player) const
+{
+    if (!player)
+        return false;
+
+    ObjectGuid guid = player->GetGUID();
+    if (calendarEvent.IsGuildAnnouncement() || calendarEvent.IsGuildEvent())
+    {
+        uint32 guildId = calendarEvent.GetGuildId();
+        if (!guildId || player->GetGuildId() != guildId)
+            return false;
+
+        if (HasGuildEventRight(guildId, player))
+            return true;
+
+        if (calendarEvent.IsGuildAnnouncement())
+            return false;
+    }
+
+    if (calendarEvent.GetCreatorGUID() == guid)
+        return true;
+
+    auto itr = _invites.find(calendarEvent.GetEventId());
+    if (itr != _invites.end())
+        for (CalendarInvite const* invite : itr->second)
+            if (invite->GetInviteeGUID() == guid && (invite->GetRank() == CALENDAR_RANK_MODERATOR || invite->GetRank() == CALENDAR_RANK_OWNER))
+                return true;
+
+    return false;
+}
+
+bool CalendarMgr::CanViewEvent(CalendarEvent const& calendarEvent, Player const* player) const
+{
+    if (!player)
+        return false;
+
+    bool isGuildMember = calendarEvent.GetGuildId() && player->GetGuildId() == calendarEvent.GetGuildId();
+    if (calendarEvent.IsGuildAnnouncement())
+        return isGuildMember;
+
+    if (calendarEvent.IsGuildEvent() ? isGuildMember : calendarEvent.GetCreatorGUID() == player->GetGUID())
+        return true;
+
+    return GetEventInviteForPlayer(calendarEvent.GetEventId(), player->GetGUID()) != nullptr;
+}
+
 CalendarInvite* CalendarMgr::GetInvite(uint64 inviteId) const
 {
     for (CalendarEventInviteStore::const_iterator itr = _invites.begin(); itr != _invites.end(); ++itr)
@@ -300,6 +386,28 @@ CalendarInvite* CalendarMgr::GetInvite(uint64 inviteId) const
 
     TC_LOG_DEBUG("calendar", "CalendarMgr::GetInvite: [" UI64FMTD "] not found!", inviteId);
     return NULL;
+}
+
+CalendarInvite* CalendarMgr::GetEventInvite(uint64 eventId, uint64 inviteId) const
+{
+    auto itr = _invites.find(eventId);
+    if (itr != _invites.end())
+        for (CalendarInvite* invite : itr->second)
+            if (invite->GetInviteId() == inviteId)
+                return invite;
+
+    return nullptr;
+}
+
+CalendarInvite* CalendarMgr::GetEventInviteForPlayer(uint64 eventId, ObjectGuid inviteeGuid) const
+{
+    auto itr = _invites.find(eventId);
+    if (itr != _invites.end())
+        for (CalendarInvite* invite : itr->second)
+            if (invite->GetInviteeGUID() == inviteeGuid)
+                return invite;
+
+    return nullptr;
 }
 
 void CalendarMgr::FreeEventId(uint64 id)
@@ -338,6 +446,30 @@ uint64 CalendarMgr::GetFreeInviteId()
     return inviteId;
 }
 
+CalendarEventStore CalendarMgr::GetEventsCreatedBy(ObjectGuid guid, bool includeGuildEvents /*= false*/) const
+{
+    CalendarEventStore result;
+    for (CalendarEvent* calendarEvent : _events)
+        if (calendarEvent->GetCreatorGUID() == guid && (includeGuildEvents || (!calendarEvent->IsGuildEvent() && !calendarEvent->IsGuildAnnouncement())))
+            result.insert(calendarEvent);
+
+    return result;
+}
+
+CalendarEventStore CalendarMgr::GetGuildEvents(uint32 guildId) const
+{
+    CalendarEventStore result;
+
+    if (!guildId)
+        return result;
+
+    for (CalendarEvent* calendarEvent : _events)
+        if ((calendarEvent->IsGuildEvent() || calendarEvent->IsGuildAnnouncement()) && calendarEvent->GetGuildId() == guildId)
+            result.insert(calendarEvent);
+
+    return result;
+}
+
 CalendarEventStore CalendarMgr::GetPlayerEvents(ObjectGuid guid)
 {
     CalendarEventStore events;
@@ -345,12 +477,15 @@ CalendarEventStore CalendarMgr::GetPlayerEvents(ObjectGuid guid)
     for (CalendarEventInviteStore::const_iterator itr = _invites.begin(); itr != _invites.end(); ++itr)
         for (CalendarInviteStore::const_iterator itr2 = itr->second.begin(); itr2 != itr->second.end(); ++itr2)
             if ((*itr2)->GetInviteeGUID() == guid)
-                events.insert(GetEvent(itr->first));
+                if (CalendarEvent* calendarEvent = GetEvent(itr->first))
+                    events.insert(calendarEvent);
 
+    // personal events have guild id 0, so a player without a guild must not match them
     if (Player* player = ObjectAccessor::FindPlayer(guid))
-        for (CalendarEventStore::const_iterator itr = _events.begin(); itr != _events.end(); ++itr)
-            if ((*itr)->GetGuildId() == player->GetGuildId())
-                events.insert(*itr);
+        if (player->GetGuildId())
+            for (CalendarEventStore::const_iterator itr = _events.begin(); itr != _events.end(); ++itr)
+                if ((*itr)->GetGuildId() == player->GetGuildId())
+                    events.insert(*itr);
 
     return events;
 }
@@ -704,8 +839,9 @@ void CalendarMgr::SendCalendarEvent(ObjectGuid playerGuid, CalendarEvent const& 
         CalendarInvite const* invitee = (*iter);
         ObjectGuid guid = invitee->GetInviteeGUID();
         Player* player = ObjectAccessor::FindPlayer(invitee->GetInviteeGUID());
-        uint8 inviteeLevel = player ? player->GetLevel() : Player::GetLevelFromDB(invitee->GetInviteeGUID());
-        uint32 inviteeGuildId = player ? player->GetGuildId() : Player::GetGuildIdFromDB(invitee->GetInviteeGUID());
+        CharacterNameData const* nameData = player ? nullptr : sWorld->GetCharacterNameData(guid);
+        uint8 inviteeLevel = player ? player->GetLevel() : nameData ? nameData->m_level : 0;
+        uint32 inviteeGuildId = player ? player->GetGuildId() : sCharacterCache->GetCharacterGuildIdByGuid(guid);
 
         data.WriteBit(guid[1]);
         data.WriteBit(guid[2]);

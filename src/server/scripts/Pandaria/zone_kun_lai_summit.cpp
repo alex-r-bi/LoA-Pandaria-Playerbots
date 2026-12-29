@@ -947,6 +947,88 @@ struct npc_tomb_guardian : public ScriptedAI
     }
 };
 
+// Cleansing the Mere (30828). Gorai at the shore handles The Ritual.
+// The quest ender and the giver of The Fall of Shai Hu are the same
+// personal companion, including the interval between the two quests.
+namespace InkgillMere
+{
+    constexpr float FollowRange = 100.0f;
+
+    bool NeedsCompanion(Player* player)
+    {
+        return player && player->HasAura(119701) && player->GetQuestStatus(30855) == QUEST_STATUS_NONE &&
+            (player->IsActiveQuest(30828) || player->GetQuestRewardStatus(30828));
+    }
+}
+
+class spell_blessing_of_the_inkgill : public AuraScript
+{
+    PrepareAuraScript(spell_blessing_of_the_inkgill);
+
+    void CheckCompanion(AuraEffect const* effect)
+    {
+        // The blessing ticks every 250 ms. Check on the first tick and
+        // every two seconds thereafter, also covering login and re-entry.
+        if (effect->GetTickNumber() % 8 != 1)
+            return;
+
+        Player* player = GetTarget()->ToPlayer();
+        if (!InkgillMere::NeedsCompanion(player) || !player->IsAlive())
+            return;
+
+        for (TempSummon* summon : player->GetSummons())
+        {
+            if (summon->GetEntry() != 61065 || !summon->IsAlive() || !summon->IsInMap(player))
+                continue;
+
+            // A distant grid can stop updating Gorai before his own AI sees
+            // the player leave. Retire him here and resummon on the next check.
+            if (!summon->IsWithinDistInMap(player, InkgillMere::FollowRange))
+                summon->DespawnOrUnsummon();
+            return;
+        }
+
+        player->CastSpell(player, 119891, true); // Summon Lawspeaker (Area Version)
+    }
+
+    void Register() override
+    {
+        OnEffectPeriodic += AuraEffectPeriodicFn(spell_blessing_of_the_inkgill::CheckCompanion, EFFECT_1, SPELL_AURA_PERIODIC_DUMMY);
+    }
+};
+
+struct npc_inkgill_gorai : public ScriptedAI
+{
+    explicit npc_inkgill_gorai(Creature* creature) : ScriptedAI(creature) { }
+
+    uint32 timer = 1000;
+
+    void IsSummonedBy(Unit* owner) override
+    {
+        me->SetPrivateObjectOwner(owner->GetGUID());
+        me->SetReactState(REACT_PASSIVE);
+        me->SetWaterWalking(true);
+        me->GetMotionMaster()->MoveFollow(owner, 2.0f, PET_FOLLOW_ANGLE);
+        if (Player* player = owner->ToPlayer())
+            if (player->GetQuestStatus(30828) == QUEST_STATUS_INCOMPLETE)
+                me->Say(61013, player);
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (timer > diff)
+        {
+            timer -= diff;
+            return;
+        }
+        timer = 1000;
+
+        Unit* owner = me->ToTempSummon() ? me->ToTempSummon()->GetSummoner() : nullptr;
+        if (!owner || !InkgillMere::NeedsCompanion(owner->ToPlayer()) || !me->IsWithinDistInMap(owner, InkgillMere::FollowRange))
+            me->DespawnOrUnsummon();
+    }
+};
+
 class npc_waterspeaker_gorai : public CreatureScript
 {
     public:
@@ -2824,6 +2906,138 @@ struct npc_ji_lu_cart_ride : public ScriptedAI
     uint32 timer = 3000;
 };
 
+// Holed Up: all four versions use the same four rescue objectives.
+namespace HoledUp
+{
+    struct Survivor
+    {
+        uint32 Entry;
+        uint32 GossipText;
+        uint32 Spell;
+        uint32 Follower;
+        float Angle;
+    };
+
+    constexpr Survivor Survivors[] =
+    {
+        { 60187, 59706, 116145, 60229, 2.0f }, // Jin Warmkeg
+        { 60189, 59728, 116147, 60234, 2.8f }, // Ya Firebough
+        { 60190, 59730, 116149, 60235, 3.5f }, // Old Lady Fung
+        { 60178, 59706, 116151, 60236, 4.3f }  // Sya Zhong
+    };
+
+    uint32 GetQuest(Player* player)
+    {
+        for (uint32 id : { 30673u, 30680u, 30681u, 30682u })
+            if (player->IsActiveQuest(id))
+                return id;
+
+        return 0;
+    }
+
+    Survivor const* PendingRescue(Player* player, uint32 entry)
+    {
+        uint32 quest = GetQuest(player);
+        if (!quest || player->GetQuestStatus(quest) != QUEST_STATUS_INCOMPLETE || player->GetReqKillOrCastCurrentCount(quest, entry))
+            return nullptr;
+
+        for (Survivor const& survivor : Survivors)
+            if (entry == survivor.Entry)
+                return &survivor;
+
+        return nullptr;
+    }
+}
+
+class npc_holed_up_survivor : public CreatureScript
+{
+public:
+    npc_holed_up_survivor() : CreatureScript("npc_holed_up_survivor") { }
+
+    bool OnQuestAccept(Player* player, Creature* creature, Quest const* quest) override
+    {
+        // Accepting from the first survivor is itself a rescue.
+        if (quest->GetQuestId() == HoledUp::GetQuest(player))
+            Rescue(player, creature);
+        return false;
+    }
+
+    bool OnGossipHello(Player* player, Creature* creature) override
+    {
+        auto survivor = HoledUp::PendingRescue(player, creature->GetEntry());
+        if (!survivor)
+            return false;
+
+        if (creature->IsQuestGiver())
+            player->PrepareQuestMenu(creature->GetGUID());
+        if (BroadcastText const* text = sObjectMgr->GetBroadcastText(survivor->GossipText))
+            player->ADD_GOSSIP_ITEM(GOSSIP_ICON_CHAT, text->GetText(player->GetSession()->GetSessionDbLocaleIndex(), player->GetGender()),
+                GOSSIP_SENDER_MAIN, GOSSIP_ACTION_INFO_DEF);
+        player->SEND_GOSSIP_MENU(player->GetGossipTextId(creature), creature->GetGUID());
+        return true;
+    }
+
+    bool OnGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action) override
+    {
+        if (sender != GOSSIP_SENDER_MAIN || action != GOSSIP_ACTION_INFO_DEF)
+            return false;
+
+        player->CLOSE_GOSSIP_MENU();
+        Rescue(player, creature);
+        return true;
+    }
+
+private:
+    static void Rescue(Player* player, Creature* creature)
+    {
+        if (auto survivor = HoledUp::PendingRescue(player, creature->GetEntry()))
+            player->CastSpell(player, survivor->Spell, true);
+    }
+};
+
+struct npc_holed_up_follower : public ScriptedAI
+{
+    explicit npc_holed_up_follower(Creature* creature) : ScriptedAI(creature) { }
+
+    uint32 timer = 1000;
+    uint32 quest = 0;
+
+    void IsSummonedBy(Unit* owner) override
+    {
+        Player* player = owner->ToPlayer();
+        if (player)
+            for (auto const& survivor : HoledUp::Survivors)
+                if (me->GetEntry() == survivor.Follower && HoledUp::PendingRescue(player, survivor.Entry))
+                {
+                    quest = HoledUp::GetQuest(player);
+                    me->SetPrivateObjectOwner(player->GetGUID());
+                    me->SetReactState(REACT_PASSIVE);
+                    me->GetMotionMaster()->MoveFollow(player, 3.0f, survivor.Angle);
+                    if (survivor.Follower == 60229)
+                        me->CastSpell(me, 116146, true); // Jin carries the family keg
+                    player->KilledMonsterCredit(survivor.Entry);
+                    return;
+                }
+
+        me->DespawnOrUnsummon();
+    }
+
+    void UpdateAI(uint32 diff) override
+    {
+        if (timer > diff)
+        {
+            timer -= diff;
+            return;
+        }
+        timer = 1000;
+
+        Unit* owner = me->ToTempSummon() ? me->ToTempSummon()->GetSummoner() : nullptr;
+        Player* player = owner ? owner->ToPlayer() : nullptr;
+        if (!player || !player->IsActiveQuest(quest) || !me->IsWithinDistInMap(player, 100.0f))
+            me->DespawnOrUnsummon();
+    }
+};
+
 void AddSC_kun_lai_summit()
 {
     new creature_script<npc_ji_lu_cart>("npc_ji_lu_cart");
@@ -2844,7 +3058,11 @@ void AddSC_kun_lai_summit()
     new creature_script<npc_mischievous_snow_sprite>("npc_mischievous_snow_sprite");
     new creature_script<npc_tomb_guardian>("npc_tomb_guardian");
     // Quest scripts
+    new npc_holed_up_survivor();
+    new creature_script<npc_holed_up_follower>("npc_holed_up_follower");
     new npc_waterspeaker_gorai();
+    new aura_script<spell_blessing_of_the_inkgill>("spell_blessing_of_the_inkgill");
+    new creature_script<npc_inkgill_gorai>("npc_inkgill_gorai");
     new creature_script<npc_ordo_overseer>("npc_ordo_overseer");
     new go_yaungol_banner();
     new creature_script<npc_explosives_barrel>("npc_explosives_barrel");

@@ -2252,8 +2252,6 @@ void Guild::HandleLeaveMember(WorldSession* session)
         SendCommandResult(session, GUILD_COMMAND_QUIT, ERR_GUILD_COMMAND_SUCCESS, m_name);
     }
 
-    sCalendarMgr->RemovePlayerGuildEventsAndSignups(player->GetGUID(), GetId());
-
     if (disband)
         delete this;
 }
@@ -3152,6 +3150,13 @@ void Guild::BroadcastPacketIfTrackingAchievement(WorldPacket* packet, uint32 cri
                 player->GetSession()->SendPacket(packet);
 }
 
+bool Guild::CanCreateGuildEvent(ObjectGuid guid) const
+{
+    // HasRankRight can't be used here: it expects rights that contain GR_RIGHT_EMPTY
+    Member const* member = GetMember(guid);
+    return member && (member->IsRank(GR_GUILDMASTER) || (GetRankRights(member->GetRankId()) & GR_RIGHT_CREATE_GUILD_EVENT));
+}
+
 void Guild::MassInviteToEvent(WorldSession* session, uint32 minLevel, uint32 maxLevel, uint32 minRank)
 {
     uint32 count = 0;
@@ -3171,7 +3176,8 @@ void Guild::MassInviteToEvent(WorldSession* session, uint32 minLevel, uint32 max
         }
 
         Member* member = itr->second;
-        uint32 level = Player::GetLevelFromDB(member->GetGUID());
+        Player* player = member->FindPlayer();
+        uint8 level = player ? player->GetLevel() : member->GetLevel();
 
         if (member->GetGUID() != session->GetPlayer()->GetGUID() && level >= minLevel && level <= maxLevel && GetRankIndex(member->GetRankId()) <= GetRankIndex(minRank))
         {
@@ -3420,6 +3426,10 @@ void Guild::DeleteMember(ObjectGuid guid, bool isDisbanding, bool isKicked, bool
     }
 
     DeleteMemberFromDB(lowguid);
+
+    // here and not only when a member leaves: guild events of a kicked player would move to the player's next guild
+    sCalendarMgr->RemovePlayerGuildEventsAndSignups(guid, GetId());
+
     if (!isDisbanding)
         UpdateAccountsNumber();
 }
