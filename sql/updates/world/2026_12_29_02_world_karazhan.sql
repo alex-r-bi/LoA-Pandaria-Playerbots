@@ -903,11 +903,13 @@ UPDATE `creature_template` SET `faction` = 16 WHERE `entry` IN (16179, 16180, 17
 UPDATE `creature_template` SET `faction` = 14 WHERE `entry` = 18412;
 UPDATE `creature_template` SET `faction` = 954 WHERE `entry` = 17646;
 UPDATE `creature_template` SET `faction` = 1683 WHERE `entry` IN (17651, 17652);
--- Unit flags: the opera actors wait untouchable until their scene starts (the script clears it), the flares do not melee
+-- Unit flags: the opera actors wait untouchable until their scene starts (the script clears it)
 UPDATE `creature_template` SET `unit_flags` = 0 WHERE `entry` IN (16181, 17533, 17534, 17603);
 UPDATE `creature_template` SET `unit_flags` = 320 WHERE `entry` IN (17543, 17546);
 UPDATE `creature_template` SET `unit_flags` = 33088 WHERE `entry` IN (17535, 17547, 18168);
-UPDATE `creature_template` SET `unit_flags` = 131072 WHERE `entry` IN (17096, 19781, 19782, 19783);
+-- AC has 131072 (pacified) on the flares, which only stops their melee there. Here Unit::Attack refuses it, so they would never pick
+-- a target and stand where they appear. They get no flag, and SmartAI switches their melee off
+UPDATE `creature_template` SET `unit_flags` = 0 WHERE `entry` IN (17096, 19781, 19782, 19783);
 UPDATE `creature_template` SET `unit_flags` = 256 WHERE `entry` IN (17225, 17660);
 UPDATE `creature_template` SET `unit_flags` = 32832 WHERE `entry` = 16545;
 UPDATE `creature_template` SET `unit_flags` = 33554432 WHERE `entry` = 17265;
@@ -976,6 +978,7 @@ INSERT INTO `conditions` (`SourceTypeOrReferenceId`, `SourceGroup`, `SourceEntry
 -- ---------------------------------------------------------------------------------------------------------------------
 -- Abilities of the trash and the boss adds, from AzerothCore.
 -- * Spectral Charger: AzerothCore charges the farthest target, which this core's SmartAI cannot pick: random target.
+-- * Ethereal Spellfilcher: Steal Magic (30036) needs an enemy, AzerothCore casts it on himself and it never starts: current target.
 -- * Arcane Protector: spell 29857 (Summon Astral Spark) is gone in 5.4.8, the spark is summoned directly.
 -- * Spectral Patron: Kick answers a cast (event 13), AzerothCore's row uses the friendly health event.
 DELETE FROM `smart_scripts` WHERE `source_type` = 0 AND `entryorguid` IN (
@@ -1179,7 +1182,7 @@ INSERT INTO `smart_scripts` (`entryorguid`,`source_type`,`id`,`link`,`event_type
 (16545, 0, 1, 0, 6, 0, 50, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Ethereal Spellfilcher - On Death - Say Line 2'),
 (16545, 0, 2, 0, 5, 0, 100, 0, 5000, 5000, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Ethereal Spellfilcher - On Death - Say Line 1'),
 (16545, 0, 3, 0, 0, 0, 100, 0, 0, 2000, 3000, 5000, 0, 11, 37161, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Ethereal Spellfilcher - In Combat - Cast Arcane Volley'),
-(16545, 0, 4, 0, 0, 0, 100, 0, 8000, 15000, 13000, 20000, 0, 11, 30036, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Ethereal Spellfilcher - In Combat - Cast Steal Magic'),
+(16545, 0, 4, 0, 0, 0, 100, 0, 8000, 15000, 13000, 20000, 0, 11, 30036, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 'Ethereal Spellfilcher - In Combat - Cast Steal Magic'),
 (16545, 0, 5, 0, 0, 0, 100, 1, 0, 0, 0, 0, 0, 11, 30007, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Ethereal Spellfilcher - In Combat - Cast Spatial Distortion'),
 (16595, 0, 0, 0, 0, 0, 100, 0, 2000, 12000, 14000, 20000, 0, 11, 29935, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 'Fleshbeast - In Combat - Cast Gaping Maw'),
 (16595, 0, 1, 0, 0, 0, 100, 0, 2000, 8000, 9000, 15000, 0, 11, 29939, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 'Fleshbeast - In Combat - Cast Infectious Poison'),
@@ -1206,6 +1209,7 @@ INSERT INTO `smart_scripts` (`entryorguid`,`source_type`,`id`,`link`,`event_type
 (17007, 0, 4, 0, 15, 0, 100, 0, 30, 10000, 10000, 0, 0, 11, 29380, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 'Lady Keira Berrybuck - Friendly CC - Cast Cleanse'),
 (17007, 0, 5, 0, 0, 0, 100, 0, 20000, 30000, 30000, 40000, 0, 11, 29382, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Lady Keira Berrybuck - In Combat - Cast Divine Shield'),
 (17096, 0, 0, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 11, 30234, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Flare - On Reset - Cast Astral Flare Passive'),
+(17096, 0, 1, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Flare - On Reset - Disable Auto Attack'),
 (17161, 0, 0, 0, 8, 0, 100, 0, 29969, 0, 0, 0, 0, 22, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Blizzard (Shade of Aran) - On Spellhit Summon Blizzard - Set Event Phase 1'),
 (17161, 0, 1, 0, 60, 1, 100, 0, 1000, 1000, 2000, 2000, 0, 11, 29951, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Blizzard (Shade of Aran) - On Update - Cast Blizzard (Phase 1)'),
 (17161, 0, 2, 0, 60, 1, 100, 0, 20000, 20000, 20000, 20000, 0, 22, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Blizzard (Shade of Aran) - On Update - Set Event Phase 0 (Phase 1)'),
@@ -1216,8 +1220,11 @@ INSERT INTO `smart_scripts` (`entryorguid`,`source_type`,`id`,`link`,`event_type
 (17283, 0, 2, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 41, 8000, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Spark - On Reset - Despawn'),
 (18254, 0, 0, 0, 0, 0, 100, 0, 1000, 1000, 5000, 5000, 0, 11, 29978, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 'Shadow of Aran - In Combat - Cast Pyroblast (Phase 1) (No Repeat)'),
 (19781, 0, 0, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 11, 30234, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Flare - On Reset - Cast Astral Flare Passive'),
+(19781, 0, 1, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Flare - On Reset - Disable Auto Attack'),
 (19782, 0, 0, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 11, 30234, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Flare - On Reset - Cast Astral Flare Passive'),
+(19782, 0, 1, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Flare - On Reset - Disable Auto Attack'),
 (19783, 0, 0, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 11, 30234, 2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Flare - On Reset - Cast Astral Flare Passive'),
+(19783, 0, 1, 0, 25, 0, 100, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Astral Flare - On Reset - Disable Auto Attack'),
 (19872, 0, 0, 1, 4, 0, 100, 0, 0, 0, 0, 0, 0, 39, 15, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Lady Catriona VonIndi - On Aggro - Call For Help'),
 (19872, 0, 1, 2, 61, 0, 100, 0, 0, 0, 0, 0, 0, 22, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Lady Catriona VonIndi - On Aggro - Set Event Phase'),
 (19872, 0, 2, 0, 61, 0, 100, 0, 0, 0, 0, 0, 0, 38, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Lady Catriona VonIndi - On Aggro - Set In Combat With Zone'),
@@ -1835,3 +1842,7 @@ UPDATE `creature_loot_template` SET `ChanceOrQuestChance` = 0.04 WHERE `item` IN
     15547, 15548, 15551, 16170, 16171, 16173, 16174, 16175, 16176, 16389, 16406, 16407, 16408, 16409, 16410, 16411,
     16414, 16415, 16424, 16425, 16459, 16460, 16461, 16468, 16470, 16471, 16472, 16473, 16481, 16482, 16485, 16488,
     16489, 16491, 16492, 16504, 16525, 16526, 16529, 16530, 16539, 16540, 16544, 16545, 16595, 16596);
+
+-- The two chess messages of the Echo of Medivh were empty lines in the chat. Texts from AzerothCore (groups 16 and 2 there)
+UPDATE `creature_text` SET `Text` = 'The halls of Karazhan shake, as the curse binding the doors of the Gamesman''s Hall is lifted.' WHERE `CreatureID` = 16816 AND `GroupID` = 0 AND `ID` = 0;
+UPDATE `creature_text` SET `Text` = '%s cheats' WHERE `CreatureID` = 16816 AND `GroupID` = 1 AND `ID` = 0;
