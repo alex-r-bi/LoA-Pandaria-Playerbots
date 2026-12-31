@@ -369,6 +369,7 @@ public:
     bool autoUpgradeEquip;
     bool autoLearnTrainerSpells;
     bool autoTeleportForLevel;
+    bool dropIntoWaterAfterMaster;
     bool twoRoundsGearInit;
     bool limitTalentsExpansion;
 
