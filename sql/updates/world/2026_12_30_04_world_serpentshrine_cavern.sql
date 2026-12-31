@@ -1530,6 +1530,18 @@ INSERT INTO `smart_scripts` (`entryorguid`, `source_type`, `id`, `link`, `event_
 (2129900, 9, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 'Coilfang Fathom-Witch - Actionlist - Say Line 0'),
 (2129900, 9, 1, 0, 0, 0, 100, 0, 3600, 3600, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 19, 21298, 10, 0, 0, 0, 0, 0, 0, 'Coilfang Fathom-Witch - Actionlist - Say Line 0');
 
+-- The Lurker Below hangs in the water and never moves (AC: flying and rooted). As "swims only" he could not attack anybody on dry land and left at once.
+REPLACE INTO `creature_template_movement` (`CreatureId`, `Ground`, `Swim`, `Flight`, `Rooted`, `Chase`, `Random`, `InteractionPauseTimer`) VALUES
+(21217, 0, 0, 1, 1, 0, 0, NULL);
+
+-- The event of spell 54587 summoned a second Lurker that never woke up. The Strange Pool brings him up itself, and AC has no such row.
+DELETE FROM `event_scripts` WHERE `id` = 13891;
+
+-- Tidal Surge of Fathom-Guard Caribdis throws its targets into the air and freezes them (AC has the same link)
+DELETE FROM `spell_linked_spell` WHERE `spell_trigger` = 38358 AND `spell_effect` = 38353;
+INSERT INTO `spell_linked_spell` (`spell_trigger`, `spell_effect`, `type`, `comment`) VALUES
+(38358, 38353, 1, 'Fathom-Guard Caribdis - Tidal Surge');
+
 -- What the pump workers say, and the emote of the Lurker
 DELETE FROM `creature_text` WHERE `CreatureID` IN (21217, 21218, 21220, 21298, 21299, 21301);
 INSERT INTO `creature_text` (`CreatureID`, `GroupID`, `ID`, `Text`, `Type`, `Language`, `Probability`, `Emote`, `Duration`, `Sound`, `BroadcastTextId`, `TextRange`, `comment`) VALUES
@@ -1586,9 +1598,11 @@ INSERT INTO `creature_text` (`CreatureID`, `GroupID`, `ID`, `Text`, `Type`, `Lan
 -- Spells
 -- ------------------------------------------------------------
 DELETE FROM `spell_script_names` WHERE `spell_id` IN (
-    37429, 37430, 37433, 37641, 37674, 37676, 37716, 37750, 37935, 38028, 38112, 38215, 38216, 38217, 38218, 38219, 38220, 38221,
+    38633, 38650, 37429, 37430, 37433, 37641, 37674, 37676, 37716, 37750, 37935, 38028, 38112, 38132, 38215, 38216, 38217, 38218, 38219, 38220, 38221,
     38222, 38230, 38231, 38451, 38452, 38573, 38652, 39032, 39042, 39044, 39053, 39495, 39848, 40583, 40584);
 INSERT INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
+(38633, 'spell_serpentshrine_cavern_arcane_volley'),
+(38650, 'spell_serpentshrine_cavern_rancid_mushroom'),
 (37429, 'spell_lurker_below_spout'),
 (37430, 'spell_lurker_below_spout'),
 (37433, 'spell_lurker_below_spout_cone'),
@@ -1600,6 +1614,7 @@ INSERT INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
 (37935, 'spell_hydross_cleansing_field_aura'),
 (38028, 'spell_morogrim_tidewalker_watery_grave'),
 (38112, 'spell_lady_vashj_magic_barrier'),
+(38132, 'spell_lady_vashj_tainted_core_paralyze'),
 (38215, 'spell_hydross_mark_of_hydross'),
 (38216, 'spell_hydross_mark_of_hydross'),
 (38217, 'spell_hydross_mark_of_hydross'),
@@ -1622,6 +1637,9 @@ INSERT INTO `spell_script_names` (`spell_id`, `ScriptName`) VALUES
 (39848, 'spell_morogrim_tidewalker_water_globule_new_target'),
 (40583, 'spell_hydross_mark_of_hydross'),
 (40584, 'spell_hydross_mark_of_hydross');
+
+-- Whoever carries a Tainted Core cannot walk (Paralyze, trigger 5 = while it is in the bags). AC's item has this spell, ours had lost it.
+UPDATE item_template SET spellid_3 = 38132, spelltrigger_3 = 5 WHERE entry = 31088;
 
 -- Who the spells may hit. The three powers of the Fathom-Guards asked for two NPCs at once and hit nobody, the green beam also had 15689 (Karazhan).
 DELETE FROM `conditions` WHERE `SourceTypeOrReferenceId` = 13 AND `SourceEntry` IN (37626, 37750, 38371, 38451, 38452, 38455, 39495);
@@ -1905,6 +1923,7 @@ INSERT INTO `creature_loot_template` (`entry`, `item`, `ChanceOrQuestChance`, `l
 (21229, 31298, 0.4, '', 0, -31298, 1), -- Greyheart Tidecaller: level 115 blues 104 / 26031
 (21229, 31318, 0.07, '', 0, -31318, 1), -- Greyheart Tidecaller: level 100 epics 18 / 26031
 (21229, 33457, 1.22, '', 0, -33457, 1), -- Greyheart Tidecaller: scrolls VI 317 / 26031
+(21230, 20400, 0.01, '', 0, 1, 1), -- Greyheart Nether-Mage: Pumpkin Bag, only during Hallow's End (it has a condition), kept as it was
 (21230, 21877, 28.93, '', 0, 2, 3), -- Greyheart Nether-Mage: Netherweave Cloth 5520 / 19082
 (21230, 22829, 1.1, '', 0, 1, 1), -- Greyheart Nether-Mage: Super Healing Potion 210 / 19082
 (21230, 22832, 0.71, '', 0, 1, 1), -- Greyheart Nether-Mage: Super Mana Potion 136 / 19082

@@ -32,7 +32,6 @@ EndScriptData */
 
 enum Spells
 {
-    SPELL_SUMMON_SERPENTSHRINE_PARASITE = 39045,
     SPELL_RAMPANT_INFECTION             = 39042,
     SPELL_SCALDING_WATER                = 37284,
 
@@ -64,6 +63,8 @@ enum Misc
     NPC_COLOSSUS_LURKER                 = 22347,
     NPC_COLOSSUS_RAGER                  = 22352,
     NPC_REFRESHING_MUSHROOM             = 22335,
+    NPC_RANCID_MUSHROOM                 = 22250,
+    NPC_SERPENTSHRINE_PARASITE          = 22379,
     GO_SERPENTSHRINE_MUSHROOM           = 185199
 };
 
@@ -534,7 +535,8 @@ struct npc_underbog_colossus : public ScriptedAI
         switch (_remains)
         {
             case REMAINS_TOXIC_POOL:
-                DoCastSelf(SPELL_TOXIC_POOL, true);
+                // Without a unit target: a dead one is refused
+                me->CastSpell((Unit*)nullptr, SPELL_TOXIC_POOL, true);
                 break;
             case REMAINS_LURKERS:
                 SummonRemains(NPC_COLOSSUS_LURKER, 2, 10.0f, 10min);
@@ -585,6 +587,12 @@ private:
     uint8 _remains;
 };
 
+// The spell that hatches a parasite (39045) is only allowed in another raid (area 1977) in 5.4.8. Same place and duration.
+void SummonSerpentshrineParasite(Unit* target)
+{
+    target->SummonCreature(NPC_SERPENTSHRINE_PARASITE, target->GetFirstCollisionPosition(2.0f, 0.0f), TEMPSUMMON_TIMED_DESPAWN, 60s);
+}
+
 // 39044 - Serpentshrine Parasite
 class spell_serpentshrine_cavern_serpentshrine_parasite : public AuraScript
 {
@@ -593,7 +601,7 @@ class spell_serpentshrine_cavern_serpentshrine_parasite : public AuraScript
     void HandleEffectRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
     {
         if (GetTarget()->GetInstanceScript())
-            GetTarget()->CastSpell(GetTarget(), SPELL_SUMMON_SERPENTSHRINE_PARASITE, true);
+            SummonSerpentshrineParasite(GetTarget());
     }
 
     void Register() override
@@ -627,7 +635,7 @@ class spell_serpentshrine_cavern_serpentshrine_parasite_trigger_aura : public Au
     {
         if (InstanceScript* instance = GetTarget()->GetInstanceScript())
             if (instance->IsEncounterInProgress())
-                GetTarget()->CastSpell(GetTarget(), SPELL_SUMMON_SERPENTSHRINE_PARASITE, true);
+                SummonSerpentshrineParasite(GetTarget());
     }
 
     void Register() override
@@ -659,6 +667,46 @@ class spell_serpentshrine_cavern_infection : public AuraScript
     }
 };
 
+// 38633 - Arcane Volley. It hits one player, not everybody around the Nether-Mage.
+class spell_serpentshrine_cavern_arcane_volley : public SpellScript
+{
+    PrepareSpellScript(spell_serpentshrine_cavern_arcane_volley);
+
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        Trinity::Containers::RandomResizeList(targets, 1);
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_serpentshrine_cavern_arcane_volley::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
+    }
+};
+
+// 38650 - Rancid Mushroom. It grows next to one player. AC's own summon spell for it (38651) is not in 5.4.8.
+class spell_serpentshrine_cavern_rancid_mushroom : public SpellScript
+{
+    PrepareSpellScript(spell_serpentshrine_cavern_rancid_mushroom);
+
+    void FilterTargets(std::list<WorldObject*>& targets)
+    {
+        Trinity::Containers::RandomResizeList(targets, 1);
+    }
+
+    void HandleScript(SpellEffIndex /*effIndex*/)
+    {
+        // The body has to stay as long as its cloud
+        if (Unit* target = GetHitUnit())
+            GetCaster()->SummonCreature(NPC_RANCID_MUSHROOM, target->GetRandomPoint(target->GetPosition(), 5.0f), TEMPSUMMON_CORPSE_TIMED_DESPAWN, 20s);
+    }
+
+    void Register() override
+    {
+        OnObjectAreaTargetSelect += SpellObjectAreaTargetSelectFn(spell_serpentshrine_cavern_rancid_mushroom::FilterTargets, EFFECT_0, TARGET_UNIT_SRC_AREA_ENEMY);
+        OnEffectHitTarget += SpellEffectFn(spell_serpentshrine_cavern_rancid_mushroom::HandleScript, EFFECT_0, SPELL_EFFECT_SCRIPT_EFFECT);
+    }
+};
+
 // 38652 - Spore Cloud
 class spell_rancid_spore_cloud : public AuraScript
 {
@@ -686,5 +734,7 @@ void AddSC_instance_serpentshrine_cavern()
     RegisterSpellScript(spell_serpentshrine_cavern_serpentshrine_parasite);
     RegisterSpellAndAuraScriptPair(spell_serpentshrine_cavern_serpentshrine_parasite_trigger, spell_serpentshrine_cavern_serpentshrine_parasite_trigger_aura);
     RegisterSpellScript(spell_serpentshrine_cavern_infection);
+    RegisterSpellScript(spell_serpentshrine_cavern_arcane_volley);
+    RegisterSpellScript(spell_serpentshrine_cavern_rancid_mushroom);
     RegisterSpellScript(spell_rancid_spore_cloud);
 }
